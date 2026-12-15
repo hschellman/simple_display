@@ -11,7 +11,7 @@ if __name__ == '__main__':
     parser = ap()
     parser.add_argument('-i', type=str, required=True)
     parser.add_argument('-e', type=int, default=0)
-    parser.add_argument('--tag', type=str, default='wclsdatahd:gauss')
+    parser.add_argument('--tag', type=str, default='tpcrawdecoder:gauss')
     parser.add_argument('-o', type=str, default='dump_wires.npy')
     args = parser.parse_args()
 
