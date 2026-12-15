@@ -19,7 +19,7 @@ physics: {
       generator: {
          AngleDist: 0
          P0: [
-            5.00
+            1.00
          ]
          PDG: [
             22, 11, 13, 2212, 2112, 211, 111
@@ -29,7 +29,7 @@ physics: {
          ParticleSelectionMode: "singleRandom"
          PosDist: 0
          SigmaP: [
-            9.5e-1
+            0
          ]
          SigmaT: [
             500
