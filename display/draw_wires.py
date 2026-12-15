@@ -1,0 +1,695 @@
+#!/usr/bin/env python
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-15 at 20:11 UTC
+"""
+Draw a dumped wire-signal array (channels x ticks) as a 2D image.
+
+The input is the .npy produced by scripts/dump_wires.py, which stores the
+per-channel gauss-deconvolved Wire signals sorted by channel number, i.e. an
+array of shape (n_channels, n_ticks) of float32 charge values. This is the
+stage downstream of the HDF5 / art-ROOT file, already reshaped into an image,
+so it can be shown directly without the flat->2D reshape that evd3apa.py does.
+
+Channel layout (DUNE 10kt APA, verified against the triggerana ntuple's
+channel/detector/view branches): 2560 channels per APA, in three planes
+    U (induction)  : detector_channel    0 .. 800
+    V (induction)  : detector_channel  800 .. 1600
+    X (collection) : detector_channel 1600 .. 2560
+with global channel = detector*2560 + detector_channel, so APA (detector) =
+channel // 2560. The full array holds N_APA = n_channels // 2560 APAs laid end
+to end. draw_apa_panels() shows these as a grid of one row per APA and one
+column per view (U/V/X). Note the collection plane is labeled 'X' (not 'Z') in
+this sample's convention.
+"""
+
+import argparse
+import numpy as np
+import matplotlib as mpl
+import matplotlib.pyplot as plt
+from matplotlib.colors import LinearSegmentedColormap
+from mpl_toolkits.axes_grid1 import make_axes_locatable
+
+# Custom sequential colormap "blueorange": 0 reads blue (empty channels), ramping
+# up through light tones to orange at the top (instead of yellow). Registered by
+# name so --cmap blueorange / jet / cividis all work as plain strings.
+_BLUEORANGE = LinearSegmentedColormap.from_list("blueorange", [
+    "#08224a",   # 0.0  dark blue  (zero / empty)
+    "#2e6db4",   # blue
+    "#7fb0d6",   # light blue
+    "#f2b36a",   # light orange
+    "#e8700a",   # 1.0  orange     (hottest)
+])
+
+# MicroBooNE / TITUS default event-display palette (navy -> cyan -> green ->
+# yellow -> red). 0 reads deep navy, so empty channels still show blue.
+_MICROBOONE = LinearSegmentedColormap.from_list("microboone", [
+    (0.00, "#000080"),   # deep navy  (baseline / zero)
+    (0.25, "#00AAFF"),   # cyan
+    (0.50, "#00FF00"),   # green
+    (0.75, "#FFFF00"),   # yellow
+    (1.00, "#FF0000"),   # red        (peak charge)
+])
+for _cm, _name in ((_BLUEORANGE, "blueorange"), (_MICROBOONE, "microboone")):
+    try:
+        mpl.colormaps.register(_cm, name=_name)
+    except (ValueError, AttributeError):
+        pass   # already registered, or very old matplotlib
+
+# DUNE APA channel layout (2560 channels/APA, 3 planes). Single source of
+# truth is geometry.py (calibrated from the triggerana ntuple); fall back to a
+# local copy if that module can't be imported.
+try:
+    import geometry as geom
+    from geometry import CHANS_PER_APA, APA_VIEWS
+    _HAVE_GEOM = True
+except ImportError:
+    geom = None
+    _HAVE_GEOM = False
+    CHANS_PER_APA = 2560
+    APA_VIEWS = {
+        "U": (0, 800),      # induction
+        "V": (800, 1600),   # induction
+        "X": (1600, 2560),  # collection (labeled 'X', not 'Z', in this data)
+    }
+
+# how to combine pixels when rebinning (see --rebin)
+REDUCERS = {"sum": np.sum, "mean": np.mean, "max": np.max}
+
+
+def _log_norm_cmap(cmap, vmin, vmax):
+    """Build a (LogNorm, cmap) pair for a log heat scale with 0 protection.
+
+    The log floor is vmin if it is positive, else 1.0; values at/below the floor
+    (0 and negative deconvolution artefacts) clip to the bottom colour, and the
+    colormap's under/bad colours are set to that same bottom (blue) so empty
+    pixels still read as 0. vmax=None lets matplotlib autoscale the top.
+    """
+    from matplotlib.colors import LogNorm
+    floor = vmin if (vmin is not None and vmin > 0) else 1.0
+    norm = LogNorm(vmin=floor, vmax=vmax, clip=True)
+    cm = mpl.colormaps[cmap] if isinstance(cmap, str) else cmap
+    cm = cm.copy()
+    cm.set_under(cm(0.0))
+    cm.set_bad(cm(0.0))
+    return norm, cm, floor
+
+
+def _pixel_tag(pixelsize, reduce):
+    """Short label describing the rebinning, '' when none is applied."""
+    if pixelsize and pixelsize > 1:
+        return "  [{0}x{0} {1}]".format(pixelsize, reduce)
+    return ""
+
+
+def rebin2d(a, n, func=np.sum):
+    """Combine n x n blocks of a 2D array into single pixels.
+
+    Trims any leftover rows/columns that don't fill a full n x n block.
+    Returns a with shape (rows//n, cols//n); n<=1 returns a unchanged.
+    `func` reduces each block (default np.sum; use np.mean, np.max, ...).
+    """
+    if n is None or n <= 1:
+        return a
+    r, c = a.shape
+    r2, c2 = (r // n) * n, (c // n) * n
+    if r2 == 0 or c2 == 0:
+        return a
+    a = a[:r2, :c2]
+    return func(a.reshape(r2 // n, n, c2 // n, n), axis=(1, 3))
+
+
+def draw_wires(data, c0=0, c1=None, t0=0, t1=None,
+               vmin=-2.5, vmax=10.0, cmap='jet', ax=None, title=None,
+               pixelsize=1, reduce='sum', logscale=False):
+    """Draw a (channel x tick) array as a 2D event-display image.
+
+    Parameters
+    ----------
+    data : 2D array or path to a .npy file, shape (n_channels, n_ticks)
+    c0, c1 : channel window [c0, c1); c1=None means all channels
+    t0, t1 : tick window [t0, t1); t1=None means all ticks
+    vmin, vmax : color scale limits (ke per pixel); None autoscales that end
+                 to the displayed data (ROOT-style)
+    cmap : matplotlib colormap name
+    ax : existing Axes to draw into; a new figure is made if None
+    title : plot title; a default is built if None
+    pixelsize : combine pixelsize x pixelsize (channel x tick) blocks into one
+                pixel (1 = no rebinning)
+    reduce : how to combine each block, one of 'sum' (default), 'mean', 'max'
+
+    Returns
+    -------
+    (fig, ax, im) : the figure, axes, and AxesImage.
+    """
+    if isinstance(data, str):
+        data = np.load(data, mmap_mode='r')
+    nchan, nticks = data.shape
+
+    c1 = nchan if c1 is None else c1
+    t1 = nticks if t1 is None else t1
+
+    # materialise just the requested window (handles mmap too)
+    sub = np.asarray(data[c0:c1, t0:t1])
+    sub = rebin2d(sub, pixelsize, REDUCERS[reduce])
+    # trimmed extent after rebinning (keeps axes in channel/tick coordinates)
+    ce1 = c0 + sub.shape[0] * pixelsize
+    te1 = t0 + sub.shape[1] * pixelsize
+
+    # autoscale either end that was left as None (ROOT-style z-axis)
+    if vmin is None:
+        vmin = float(sub.min()) if sub.size else 0.0
+    if vmax is None:
+        vmax = float(sub.max()) if sub.size else 1.0
+
+    # channels on x, ticks on y increasing upward (matches evd3apa.py)
+    z = np.flip(sub.transpose(), 0)
+
+    if ax is None:
+        fig, ax = plt.subplots(figsize=(12, 8))
+    else:
+        fig = ax.figure
+
+    if logscale:
+        norm, dcmap, _ = _log_norm_cmap(cmap, vmin, vmax)
+        im = ax.imshow(z, extent=[c0, ce1, t0, te1], aspect='auto',
+                       interpolation='nearest', norm=norm, cmap=dcmap)
+    else:
+        im = ax.imshow(z, extent=[c0, ce1, t0, te1], aspect='auto',
+                       interpolation='nearest', vmin=vmin, vmax=vmax, cmap=cmap)
+
+    divider = make_axes_locatable(ax)
+    cax = divider.append_axes("right", "3%", pad="2%")
+    cb = fig.colorbar(im, cax=cax)
+    cb.set_label("Charge/tick/channel (ke)")
+
+    ax.set_xlabel("Channel")
+    ax.set_ylabel("Ticks (0.5 $\\mu$s)")
+    if title is None:
+        title = "wire signals  channels {}:{}  ticks {}:{}{}".format(
+            c0, c1, t0, t1, _pixel_tag(pixelsize, reduce))
+    ax.set_title(title)
+    return fig, ax, im
+
+
+def active_apas(data, chans_per_apa=CHANS_PER_APA):
+    """Return the list of APA indices that carry any nonzero signal."""
+    a = np.asarray(data)
+    napa = a.shape[0] // chans_per_apa
+    out = []
+    for ap in range(napa):
+        block = a[ap * chans_per_apa:(ap + 1) * chans_per_apa]
+        if np.count_nonzero(block):
+            out.append(ap)
+    return out
+
+
+def draw_apa_panels(data, apas=None, views=("U", "V", "X"),
+                    t0=0, t1=None, vmin=-2.5, vmax=10.0, cmap='jet',
+                    chans_per_apa=CHANS_PER_APA, only_active=True,
+                    suptitle=None, pixelsize=1, reduce='sum', real=False,
+                    grid="1x2x6", logscale=False):
+    """Draw the wire array as a grid of panels: one row per APA, one column
+    per view (U/V/X).
+
+    Parameters
+    ----------
+    data : 2D array or path to a .npy file, shape (n_channels, n_ticks)
+    apas : iterable of APA indices to show; None means all (or, with
+           only_active, just the APAs that contain signal)
+    views : which planes to show, any subset/order of ("U", "V", "X")
+    t0, t1 : tick window shared by every panel
+    vmin, vmax : shared color scale; None autoscales that end to the whole
+                 displayed grid (ROOT-style, one scale for every panel)
+    cmap : colormap name
+    only_active : if apas is None, restrict to APAs with nonzero signal
+    suptitle : overall figure title
+    pixelsize : combine pixelsize x pixelsize (channel x tick) blocks into one
+                pixel (1 = no rebinning)
+    reduce : how to combine each block, one of 'sum' (default), 'mean', 'max'
+    real : label axes in real coordinates (cm) via geometry.py -- tick -> drift
+           on y; for collection (X) the x axis is the in-plane beam position
+           (wire index * collection pitch); induction wire positions are not
+           solved, so U/V keep wire index. APPROXIMATE (nominal constants).
+    grid : detector grid token ('1x2x6' or '1x2x2'); sets the real-space APA
+           centres used by --real. It is NOT in the .npy file name, so pass it
+           explicitly (the number of APAs still comes from the array shape).
+
+    Returns
+    -------
+    (fig, axes) : the figure and a 2D array of Axes (n_apa x n_view).
+    """
+    if real and not _HAVE_GEOM:
+        raise RuntimeError("--real needs geometry.py (not importable)")
+    z_centers, y_centers = (geom.apa_centers(grid) if (real and _HAVE_GEOM)
+                            else (None, None))
+    if isinstance(data, str):
+        data = np.load(data, mmap_mode='r')
+    nchan, nticks = data.shape
+    t1 = nticks if t1 is None else t1
+
+    if apas is None:
+        apas = active_apas(data, chans_per_apa) if only_active \
+            else list(range(nchan // chans_per_apa))
+    apas = list(apas)
+    if not apas:
+        raise ValueError("no APAs to draw (no signal found?)")
+
+    nrow, ncol = len(apas), len(views)
+    # floor the width so row labels / suptitle are not clipped for 1-2 columns
+    fig_w = max(6.0, 3.6 * ncol)
+    fig, axes = plt.subplots(nrow, ncol, squeeze=False,
+                             sharey=True,
+                             figsize=(fig_w, 2.4 * nrow))
+
+    # first pass: rebin every panel's data so a None vmin/vmax can autoscale
+    # to one shared range across the whole grid (like a single ROOT z-axis)
+    blocks = {}
+    for r, ap in enumerate(apas):
+        base = ap * chans_per_apa
+        for c, view in enumerate(views):
+            lo, hi = APA_VIEWS[view]
+            ch0, ch1 = base + lo, base + hi
+            sub = rebin2d(np.asarray(data[ch0:ch1, t0:t1]),
+                          pixelsize, REDUCERS[reduce])
+            blocks[(r, c)] = (sub, hi - lo)
+    allvals = np.concatenate([b[0].ravel() for b in blocks.values()
+                              if b[0].size]) if blocks else np.array([0.0])
+    if vmin is None:
+        vmin = float(allvals.min())
+    if vmax is None:
+        vmax = float(allvals.max())
+
+    # interpolation='nearest' => no antialiased resampling, so a screen pixel
+    # shows an actual data sample instead of a blend of its neighbours (keeps
+    # sparse single-tick TP hits from being dimmed away, esp. under --log).
+    if logscale:
+        norm, draw_cmap, _ = _log_norm_cmap(cmap, vmin, vmax)
+        imkw = dict(norm=norm, cmap=draw_cmap, interpolation="nearest")
+    else:
+        imkw = dict(vmin=vmin, vmax=vmax, cmap=cmap, interpolation="nearest")
+
+    im = None
+    for r, ap in enumerate(apas):
+        for c, view in enumerate(views):
+            sub, _ = blocks[(r, c)]
+            we1 = sub.shape[0] * pixelsize           # wires-in-plane extent
+            te1 = t0 + sub.shape[1] * pixelsize      # tick extent
+            lo = APA_VIEWS[view][0]
+            z = np.flip(sub.transpose(), 0)  # ticks up, channels across
+            ax = axes[r][c]
+
+            if real:
+                # y: tick -> drift cm; x: collection wire -> in-plane beam (z)
+                # position cm (wire index * collection pitch). Induction wire
+                # positions are not solved, so U/V keep wire index.
+                ylo, yhi = geom.drift_distance_cm(t0), geom.drift_distance_cm(te1)
+                if view == "X":
+                    xlo, xhi = 0.0, we1 * geom.WIRE_PITCH_COLLECTION_CM
+                else:
+                    xlo, xhi = 0, we1  # induction wire index (cm not solved)
+                extent = [xlo, xhi, ylo, yhi]
+            else:
+                extent = [0, we1, t0, te1]
+
+            im = ax.imshow(z, extent=extent, aspect='auto', **imkw)
+            if r == 0:
+                ax.set_title("{} view".format(view))
+            if c == 0:
+                if real:
+                    zc, yc = geom.apa_rowcol(ap)
+                    ax.set_ylabel("APA {} (z={:.0f},y={:.0f})\ndrift (cm)".format(
+                        ap, z_centers[zc], y_centers[yc]))
+                else:
+                    ax.set_ylabel("APA {}\nTicks (0.5 $\\mu$s)".format(ap))
+            if r == nrow - 1:
+                if real:
+                    ax.set_xlabel("beam z (cm)" if view == "X" else "wire (U/V)")
+                else:
+                    ax.set_xlabel("Wire in plane")
+
+    # reserve margins as absolute inches so labels/title fit at any width, and
+    # add one shared colorbar for the whole grid
+    left = 0.9 / fig_w
+    right = 1.0 - 0.85 / fig_w
+    fig.subplots_adjust(left=left, right=right, top=0.93, bottom=0.07,
+                        wspace=0.1, hspace=0.25)
+    cax = fig.add_axes([right + 0.02, 0.12, 0.012 * 6.0 / fig_w, 0.76])
+    cb = fig.colorbar(im, cax=cax)
+    cb.set_label("Charge/tick/channel (ke)")
+
+    suptitle = (suptitle or "") + _pixel_tag(pixelsize, reduce)
+    if suptitle.strip():
+        fig.suptitle(suptitle)
+    return fig, axes
+
+
+def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
+               cmap='jet', pixelsize=1, reduce='sum', only_active=True,
+               apas=None, suptitle=None, caption=None, peak_cm=None,
+               logscale=False):
+    """Collection-plane real-space event display: spatial z (beam) on x, drift
+    (time * TIME_TICK_CM) on y, with every APA tiled at its true z position.
+
+    Only the collection (X) plane has a clean wire->z map, so this is X-only.
+    Each APA's 960 collection channels are two drift faces (480 wires each):
+    face A (det_chan 1600..2079) is the -x drift volume, face B (2080..2559) the
+    +x volume -- drawn below / above the anode (y=0), so the two half-drifts meet
+    at the APA. The detector's two y-rows (top/bottom APAs) are separate strips,
+    one Axes each; all z-columns tile along the shared x (beam) axis.
+
+    data : 2D array or path to a .npy (n_channels x n_ticks)
+    grid : detector grid token ('1x2x6'/'1x2x2'); sets APA z/y placement.
+    caption : optional text drawn under the figure (e.g. truth particle/momentum
+              once that is available -- the .npy itself carries no truth).
+    peak_cm : if set, crop both axes to a peak_cm x peak_cm box centred on the
+              highest-charge pixel (z, drift); None (default) shows the whole
+              detector.
+    logscale : colour by log10 of the pixel value (LogNorm) with a positive
+               floor, so faint structure shows; 0 / negative pixels are protected
+               and read blue. Default False (linear).
+    Returns (fig, axes).
+    """
+    if not _HAVE_GEOM:
+        raise RuntimeError("draw_tiled needs geometry.py (not importable)")
+    if isinstance(data, str):
+        data = np.load(data, mmap_mode='r')
+    nchan, nticks = data.shape
+    t1 = nticks if t1 is None else t1
+
+    z_centers, y_centers = geom.apa_centers(grid)
+    gp = geom.grid_params(grid)
+    n_yrow, n_zcol = gp["n_yrow"], gp["n_zcol"]
+    pitch, tick_cm = geom.WIRE_PITCH_COLLECTION_CM, geom.TIME_TICK_CM
+    half = geom.APA_LENGTH_CM / 2.0
+
+    n_apa = nchan // CHANS_PER_APA
+
+    def coll_active(ap):
+        """True if APA ap has any nonzero collection (X) channel."""
+        base = ap * CHANS_PER_APA
+        return bool(np.count_nonzero(
+            np.asarray(data[base + 1600:base + CHANS_PER_APA])))
+
+    # Decide which y-row strips to show, then draw EVERY APA in those rows (so an
+    # empty APA renders as zeros -> blue, filling the detector band, rather than
+    # white). "Active" (for picking rows) = nonzero collection channels, so an
+    # APA lit only in induction doesn't force an otherwise-blank row.
+    # An explicit --apas block is treated as a crop: only those APAs are drawn and
+    # the z-axis is cropped to their span (with equal cm aspect), no blank margins.
+    explicit_apas = apas is not None
+    if apas is not None:
+        apas = list(apas)
+        rows = sorted({geom.apa_rowcol(ap)[1] for ap in apas}, reverse=True)
+    elif only_active:
+        active = [ap for ap in range(n_apa) if coll_active(ap)]
+        if not active:
+            raise ValueError("no APAs with collection signal to draw")
+        rows = sorted({geom.apa_rowcol(ap)[1] for ap in active}, reverse=True)
+        apas = [ap for ap in range(n_apa) if geom.apa_rowcol(ap)[1] in rows]
+    else:
+        rows = list(range(n_yrow - 1, -1, -1))   # +y on top
+        apas = list(range(n_apa))
+
+    # face A = -x drift (det_chan 1600..2079), face B = +x drift (2080..2559)
+    faces = [("A", 1600, 2080, -1), ("B", 2080, 2560, +1)]
+
+    # first pass: rebin every face block so a None vmin/vmax can autoscale to one
+    # shared range (one ROOT-style z-axis across the whole event), and track the
+    # highest-charge pixel's real (z, drift) for --peak.
+    blocks = {}
+    peak = {"val": -np.inf, "z": None, "d": None}
+    for ap in apas:
+        base = ap * CHANS_PER_APA
+        zcol, _ = geom.apa_rowcol(ap)
+        z0 = z_centers[zcol] - half
+        for fname, lo, hi, sgn in faces:
+            sub = rebin2d(np.asarray(data[base + lo:base + hi, t0:t1]),
+                          pixelsize, REDUCERS[reduce])
+            blocks[(ap, fname)] = sub
+            if sub.size:
+                iw, it = np.unravel_index(int(np.argmax(sub)), sub.shape)
+                v = float(sub[iw, it])
+                if v > peak["val"]:
+                    peak.update(
+                        val=v,
+                        z=z0 + (iw + 0.5) * pixelsize * pitch,
+                        d=sgn * (it + 0.5) * pixelsize * tick_cm)
+    allvals = np.concatenate([b.ravel() for b in blocks.values() if b.size]) \
+        if blocks else np.array([0.0])
+    if vmin is None:
+        vmin = float(allvals.min())
+    if vmax is None:
+        vmax = float(allvals.max())
+
+    # colour scale: linear (vmin/vmax) or log (LogNorm with a positive floor so
+    # 0 / negative pixels are protected and still read blue).
+    # interpolation='nearest' => no antialiased resampling, so a screen pixel
+    # shows an actual data sample instead of a blend of its neighbours (keeps
+    # sparse single-tick TP hits from being dimmed away, esp. under --log).
+    if logscale:
+        norm, draw_cmap, _ = _log_norm_cmap(cmap, vmin, vmax)
+        imkw = dict(norm=norm, cmap=draw_cmap, interpolation="nearest")
+    else:
+        imkw = dict(vmin=vmin, vmax=vmax, cmap=cmap, interpolation="nearest")
+
+    # one strip per shown y-row (rows computed above); every APA in those rows is
+    # drawn, so empty APAs read as zero (blue) and fill the detector band.
+    nrow = len(rows)
+    fig, axrows = plt.subplots(nrow, 1, squeeze=False, sharex=True, sharey=True,
+                               figsize=(14, 4.0 * nrow))
+    axrows = axrows[:, 0]
+    row_ax = {yr: axrows[i] for i, yr in enumerate(rows)}  # rows desc -> +y top
+
+    im = None
+    for ap in apas:
+        zcol, yrow = geom.apa_rowcol(ap)
+        ax = row_ax[yrow]
+        z0 = z_centers[zcol] - half             # APA low-z edge
+        base = ap * CHANS_PER_APA
+        for fname, lo, hi, sgn in faces:
+            sub = blocks[(ap, fname)]
+            if sub.size == 0:
+                continue
+            nw, nt = sub.shape
+            zhi = z0 + nw * pixelsize * pitch
+            dmax = nt * pixelsize * tick_cm
+            img = sub.transpose()               # rows=ticks, cols=wires
+            if sgn > 0:                         # +x: anode (tick0) at y=0, up
+                ax.imshow(img, extent=[z0, zhi, 0, dmax], origin="lower",
+                          aspect="auto", **imkw)
+            else:                               # -x: anode at y=0, down
+                im0 = ax.imshow(img, extent=[z0, zhi, -dmax, 0], origin="upper",
+                                aspect="auto", **imkw)
+                im = im0
+        # APA footprint in z: ACTIVE wire area (solid) nested in the PHYSICAL
+        # frame (dashed, ~0.8 cm wider each side), + the anode plane at drift
+        # x=0 where the two half-drifts meet.
+        zc_ap = z_centers[zcol]
+        z_ph = geom.APA_PHYS_LENGTH_CM / 2.0
+        ax.axvline(zc_ap - half, color="0.35", lw=0.7, ls="-", alpha=0.75)
+        ax.axvline(zc_ap + half, color="0.35", lw=0.7, ls="-", alpha=0.75)
+        ax.axvline(zc_ap - z_ph, color="0.6", lw=0.6, ls="--", alpha=0.6)
+        ax.axvline(zc_ap + z_ph, color="0.6", lw=0.6, ls="--", alpha=0.6)
+        ax.axhline(0.0, color="0.25", lw=0.8, alpha=0.7)
+        # APA (detector) number at the top of its z-slab, so numbering is
+        # verifiable (x = z in data cm, y = axes fraction via get_xaxis_transform)
+        ax.text(z_centers[zcol], 0.98, "APA {}".format(ap),
+                transform=ax.get_xaxis_transform(), ha="center", va="top",
+                fontsize=8, color="0.85",
+                bbox=dict(boxstyle="round,pad=0.15", fc="0.15", ec="none",
+                          alpha=0.55))
+
+    equal = False
+    if peak_cm and peak["z"] is not None:
+        h = peak_cm / 2.0
+        xlim = (peak["z"] - h, peak["z"] + h)
+        ylim = (peak["d"] - h, peak["d"] + h)
+        equal = True
+    elif explicit_apas:
+        # crop z to just the requested APAs' span (no blank margins) and use
+        # equal cm scaling on both axes so the block isn't distorted.
+        zc = [z_centers[geom.apa_rowcol(ap)[0]] for ap in apas]
+        xlim = (min(zc) - half, max(zc) + half)
+        ylim = gp["x"]
+        equal = True
+    else:
+        xlim, ylim = gp["z"], gp["x"]
+    for yrow, ax in row_ax.items():
+        ax.set_ylabel("y-row {} ({:+.0f} cm)\ndrift x (cm)".format(
+            yrow, y_centers[yrow]))
+        ax.set_xlim(xlim)
+        ax.set_ylim(ylim)
+        # cathodes: drift-cell edges at +-X_CATHODE_CM (where x_range is set)
+        for xc in gp["x"]:
+            ax.axhline(xc, color="0.5", lw=0.6, ls="-", alpha=0.5)
+        if equal:
+            ax.set_aspect("equal", adjustable="box")
+    axrows[-1].set_xlabel("beam z (cm)")
+
+    fig.subplots_adjust(left=0.09, right=0.9, top=0.92, bottom=0.1, hspace=0.12)
+    # Put the colorbar right after the LAST APA: when equal aspect shrinks the
+    # axes, a fixed x leaves the scale stranded far to the right, so place it at
+    # the drawn axes' real right edge. Draw first to realize the box positions.
+    # Build it from an explicit ScalarMappable so the scale renders no matter
+    # which drift faces drew an image.
+    fig.canvas.draw()
+    boxes = [ax.get_position() for ax in axrows]
+    x1 = max(b.x1 for b in boxes)
+    y0 = min(b.y0 for b in boxes)
+    y1 = max(b.y1 for b in boxes)
+    cax = fig.add_axes([min(x1 + 0.012, 0.94), y0, 0.012, y1 - y0])
+    if logscale:
+        sm = mpl.cm.ScalarMappable(norm=norm, cmap=draw_cmap)
+    else:
+        sm = mpl.cm.ScalarMappable(
+            norm=mpl.colors.Normalize(vmin=vmin, vmax=vmax), cmap=cmap)
+    sm.set_array([])
+    cb = fig.colorbar(sm, cax=cax)
+    cb.set_label("Charge/tick/channel (ke)" + (" [log]" if logscale else ""))
+
+    suptitle = (suptitle or "collection-plane real-space event") \
+        + _pixel_tag(pixelsize, reduce)
+    fig.suptitle(suptitle)
+    if caption:
+        fig.text(0.5, 0.012, caption, ha="center", va="bottom", fontsize=9)
+    return fig, axrows
+
+
+def _float_or_auto(s):
+    """argparse type: a float, or 'auto'/'' -> None (meaning autoscale)."""
+    if s is None or str(s).strip().lower() in ("auto", ""):
+        return None
+    return float(s)
+
+
+def _active_channel_range(data):
+    """Return (first, last+1) channels that carry any nonzero signal."""
+    a = np.asarray(data)
+    nz = np.nonzero(np.count_nonzero(a, axis=1))[0]
+    if nz.size == 0:
+        return 0, a.shape[0]
+    return int(nz[0]), int(nz[-1]) + 1
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument('-f', '--file', default='dump_wires.npy', help='input .npy')
+    p.add_argument('-c0', type=int, default=0, help='first channel')
+    p.add_argument('-c1', type=int, default=None, help='last channel (exclusive)')
+    p.add_argument('-t0', type=int, default=0, help='first tick')
+    p.add_argument('-t1', type=int, default=None, help='last tick (exclusive)')
+    p.add_argument('--vmin', type=_float_or_auto, default=-2.5,
+                   help="color-scale minimum, or 'auto' for the data min")
+    p.add_argument('--vmax', type=_float_or_auto, default=10.0,
+                   help="color-scale maximum (fixed value, e.g. --vmax 1000), "
+                        "or 'auto' for the data max (ROOT-style). Handy with "
+                        "--rebin sum.")
+    p.add_argument('--autoscale', action='store_true',
+                   help="autoscale the maximum to the data (same as --vmax auto)")
+    p.add_argument('--cmap', default='microboone',
+                   help="colormap (default microboone: MicroBooNE/TITUS navy-cyan"
+                        "-green-yellow-red, 0 reads navy; also 'blueorange' "
+                        "(blue->orange), cividis (blue->yellow), jet, etc.)")
+    p.add_argument('--log', action='store_true',
+                   help="log color scale (LogNorm) with a positive floor; 0 and "
+                        "negative pixels are protected and read blue. The floor "
+                        "is --vmin if positive, else 1.0")
+    p.add_argument('--active', action='store_true',
+                   help='auto-crop to channels with any nonzero signal')
+    p.add_argument('--panels', action='store_true',
+                   help='draw a grid of per-APA, per-view (U/V/X) panels')
+    p.add_argument('--tiled', action='store_true',
+                   help='collection-plane real-space event: z (beam) on x with '
+                        'APAs tiled at their true z, drift (time*cm) on y, the '
+                        'two drift faces split across the anode (X view only)')
+    p.add_argument('--peak', nargs='?', type=float, const=50.0, default=None,
+                   metavar='CM',
+                   help='with --tiled, crop to a CM x CM box (default 50) around '
+                        'the highest-charge pixel; omit to show the whole detector')
+    p.add_argument('--apas', type=str, default=None,
+                   help='comma-separated APA indices for --panels '
+                        '(default: APAs with signal)')
+    p.add_argument('--views', type=str, default='U,V,X',
+                   help='comma-separated views for --panels (default U,V,X; '
+                        'collection is X not Z)')
+    p.add_argument('--view', choices=['U', 'V', 'X'], default=None,
+                   help='show a single view (U, V, or X=collection); '
+                        'overrides --views for --panels')
+    p.add_argument('--all-apas', action='store_true',
+                   help='with --panels, show every APA, not just active ones')
+    p.add_argument('--real', action='store_true',
+                   help='with --panels, label axes in real cm via geometry.py '
+                        '(collection wire->beam z, tick->drift; approximate)')
+    p.add_argument('--grid', default='1x2x6',
+                   choices=(list(geom.GRIDS) if _HAVE_GEOM else ['1x2x6', '1x2x2']),
+                   help='detector grid (default 1x2x6); not in the .npy name, so '
+                        'set it for --real APA positions. #APAs comes from the data')
+    p.add_argument('--pixelsize', '-p', type=int, default=1,
+                   help='combine NxN (channel x tick) pixels into one '
+                        '(default 1 = no rebinning)')
+    p.add_argument('--rebin', choices=['sum', 'mean', 'max'], default='sum',
+                   help='how to combine rebinned pixels (default sum); '
+                        'sum raises values up to N^2, so raise --vmax')
+    p.add_argument('-o', '--out', default=None, help='save image to this path')
+    args = p.parse_args()
+    if args.autoscale:
+        args.vmax = None  # autoscale the maximum to the data
+
+    data = np.load(args.file, mmap_mode='r')
+    print("loaded {}  shape={}  dtype={}".format(args.file, data.shape, data.dtype))
+
+    if args.tiled:
+        apas = None
+        if args.apas:
+            apas = [int(x) for x in args.apas.split(',') if x != '']
+        fig, axes = draw_tiled(
+            data, grid=args.grid, t0=args.t0, t1=args.t1,
+            vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+            pixelsize=args.pixelsize, reduce=args.rebin,
+            only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
+            logscale=args.log,
+            suptitle="collection-plane real-space event  ({})".format(args.file))
+        print("drew tiled real-space event ({} grid)".format(args.grid))
+    elif args.panels:
+        apas = None
+        if args.apas:
+            apas = [int(x) for x in args.apas.split(',') if x != '']
+        if args.view:
+            views = [args.view]
+        else:
+            views = [v.strip().upper() for v in args.views.split(',') if v.strip()]
+        fig, axes = draw_apa_panels(
+            data, apas=apas, views=views, t0=args.t0, t1=args.t1,
+            vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+            only_active=not args.all_apas, pixelsize=args.pixelsize,
+            reduce=args.rebin, real=args.real, grid=args.grid, logscale=args.log,
+            suptitle="wire signals by APA / view  ({})".format(args.file))
+        print("drew {} APA rows x {} views".format(len(axes), len(views)))
+    else:
+        if args.view:
+            print("note: --view only selects columns in --panels; the default "
+                  "single-image mode shows ALL channels (drift vs channel). For "
+                  "a spatial collection ({}) view in 1x2x6 cm coordinates use "
+                  "--tiled (z on x, drift on y, APAs placed at their true z).".
+                  format(args.view))
+        if args.real:
+            print("note: --real applies to --panels (per-APA/view); "
+                  "ignored for the single-image mode (x axis mixes views).")
+        c0, c1 = args.c0, args.c1
+        if args.active:
+            c0, c1 = _active_channel_range(data)
+            print("active channels: {}:{}".format(c0, c1))
+        fig, ax, im = draw_wires(data, c0=c0, c1=c1, t0=args.t0, t1=args.t1,
+                                 vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+                                 pixelsize=args.pixelsize, reduce=args.rebin,
+                                 logscale=args.log)
+        fig.tight_layout()
+
+    if args.out:
+        fig.savefig(args.out, dpi=150)
+        print("saved", args.out)
+    else:
+        plt.show()
+
+
+if __name__ == '__main__':
+    main()
