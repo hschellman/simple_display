@@ -1,0 +1,89 @@
+%MSG-i MF_INIT_OK:  Early 14-Dec-2026 11:23:00 CST JobSetup
+Messagelogger initialization complete.
+%MSG
+14-Dec-2026 11:23:01 CST  Initiating request to open input file "/exp/dune/data/users/schellma/FAQ/tests/al9/larsoft/reco_particles_30.root"
+%MSG-i Root_Information:  FileDumperOutput:out1@Construction TClass::Init()  14-Dec-2026 11:23:01 CST ModuleConstruction
+no dictionary for class sim::IDE is available
+ROOT severity: 2000
+%MSG
+14-Dec-2026 11:23:01 CST  Opened input file "/exp/dune/data/users/schellma/FAQ/tests/al9/larsoft/reco_particles_30.root"
+Begin processing the 1st record. run: 20000012 subRun: 0 event: 1 at 14-Dec-2026 11:23:02 CST
+PRINCIPAL TYPE: Event
+PROCESS NAME | MODULE LABEL.. | PRODUCT INSTANCE NAME................. | DATA PRODUCT TYPE.................................................... | .SIZE
+SinglesGen.. | generator..... | ...................................... | std::vector<simb::MCTruth>........................................... | ....1
+SinglesGen.. | rns........... | ...................................... | std::vector<art::RNGsnapshot>........................................ | ....1
+SinglesGen.. | TriggerResults | ...................................... | art::TriggerResults.................................................. | ....1
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCActiveInner1 | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneVInner0 | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneUInner1 | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneUOuter. | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | PDFastSim..... | ...................................... | std::vector<sim::SimPhotonsLite>..................................... | ..480
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCInner1...... | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | rns........... | ...................................... | std::vector<art::RNGsnapshot>........................................ | ....4
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCActiveOuter. | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneZInner1 | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | ...................................... | sim::ParticleAncestryMap............................................. | ....-
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneZOuter. | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | ...................................... | std::vector<simb::MCParticle>........................................ | ....1
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneVInner1 | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneVOuter. | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCActiveInner0 | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCInner0...... | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCOuter....... | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneUInner0 | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | largeant...... | LArG4DetectorServicevolTPCPlaneZInner0 | std::vector<sim::SimEnergyDeposit>................................... | ....?
+SupernovaG4. | PDFastSim..... | ...................................... | std::vector<sim::OpDetBacktrackerRecord>............................. | ..436
+SupernovaG4. | largeant...... | ...................................... | art::Assns<simb::MCTruth,simb::MCParticle,sim::GeneratedParticleInfo> | ....1
+SupernovaG4. | IonAndScint... | ...................................... | std::vector<sim::SimEnergyDeposit>................................... | 38398
+SupernovaG4. | TriggerResults | ...................................... | art::TriggerResults.................................................. | ....1
+detsim...... | opdigi........ | ...................................... | std::vector<sim::OpDetDivRec>........................................ | ..436
+detsim...... | tpcrawdecoder. | simpleSC.............................. | std::vector<sim::SimChannel>......................................... | 30720
+detsim...... | tpcrawdecoder. | wiener................................ | std::vector<recob::Wire>............................................. | 30720
+detsim...... | rns........... | ...................................... | std::vector<art::RNGsnapshot>........................................ | ....1
+detsim...... | tpcrawdecoder. | dnnsp................................. | std::vector<recob::Wire>............................................. | 30720
+detsim...... | TriggerResults | ...................................... | art::TriggerResults.................................................. | ....1
+detsim...... | opdigi........ | ...................................... | std::vector<raw::OpDetWaveform>...................................... | ..602
+detsim...... | tpcrawdecoder. | gauss................................. | std::vector<recob::Wire>............................................. | 30720
+Reco1....... | rns........... | ...................................... | std::vector<art::RNGsnapshot>........................................ | ....0
+Reco1....... | spsolve....... | ...................................... | std::vector<recob::SpacePoint>....................................... | .1416
+Reco1....... | hitfd......... | ...................................... | std::vector<recob::Hit>.............................................. | .2040
+Reco1....... | spsolve....... | ...................................... | std::vector<recob::PointCharge>...................................... | .1416
+Reco1....... | TriggerResults | ...................................... | art::TriggerResults.................................................. | ....1
+Reco1....... | hitfd......... | ...................................... | art::Assns<recob::Wire,recob::Hit,void>.............................. | .2040
+Reco1....... | spsolve....... | pre................................... | std::vector<recob::PointCharge>...................................... | .4994
+Reco1....... | gaushit....... | ...................................... | art::Assns<recob::Wire,recob::Hit,void>.............................. | .2040
+Reco1....... | gaushit....... | ...................................... | std::vector<recob::Hit>.............................................. | .2040
+Reco1....... | spsolve....... | noreg................................. | std::vector<recob::SpacePoint>....................................... | .2690
+Reco1....... | spsolve....... | pre................................... | std::vector<recob::SpacePoint>....................................... | .4994
+Reco1....... | spsolve....... | ...................................... | art::Assns<recob::SpacePoint,recob::Hit,void>........................ | .4248
+Reco1....... | spsolve....... | noreg................................. | std::vector<recob::PointCharge>...................................... | .2690
+Reco1....... | hitfd......... | ...................................... | art::Assns<recob::Hit,recob::SpacePoint,void>........................ | .4248
+
+Total products (present, not present): 48 (33, 15).
+
+PRINCIPAL TYPE: Run
+PROCESS NAME | MODULE LABEL............... | PRODUCT INSTANCE NAME | DATA PRODUCT TYPE................. | SIZE
+SinglesGen.. | generator.................. | ..................... | sumdata::RunData.................. | ...-
+SinglesGen.. | GeometryConfigurationWriter | ..................... | sumdata::GeometryConfigurationInfo | ...-
+SupernovaG4. | GeometryConfigurationWriter | ..................... | sumdata::GeometryConfigurationInfo | ...-
+detsim...... | GeometryConfigurationWriter | ..................... | sumdata::GeometryConfigurationInfo | ...-
+Reco1....... | GeometryConfigurationWriter | ..................... | sumdata::GeometryConfigurationInfo | ...-
+
+Total products (present, not present): 5 (5, 0).
+
+14-Dec-2026 11:23:02 CST  Closed input file "/exp/dune/data/users/schellma/FAQ/tests/al9/larsoft/reco_particles_30.root"
+
+TrigReport ---------- Event summary -------------
+TrigReport Events total = 1 passed = 1 failed = 0
+
+TrigReport ---------- Modules in End-path ----------
+TrigReport        Run    Success      Error Name
+TrigReport          1          1          0 out1
+
+TimeReport ---------- Time summary [sec] -------
+TimeReport CPU = 0.140544 Real = 0.145345
+
+MemReport  ---------- Memory summary [base-10 MB] ------
+MemReport  VmPeak = 490.459 VmHWM = 359.83
+
+Art has completed and will exit with status 0.
