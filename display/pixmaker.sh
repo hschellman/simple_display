@@ -9,6 +9,6 @@ fi
 # loop (or: for event in $(seq 0 "$num")).
 for ((event = 0; event <= num; event++)); do
   echo "Processing event $event"
-  python draw_wires.py -f /Volumes/DUNE_data/event$event.npy --tiled --pixelsize=1 --log -o test$event.png --apas 3,5,7,9 --vmax 10000
+  python draw_wires.py -f /Volumes/DUNE_data/event$event.npy --tiled --pixelsize=1 --log -o test$event.png --apas 3,5,7,9 --vmax 500 --show_int --dpi 300 --no-apa-labels
   # Add your processing commands here
 done

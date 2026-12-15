@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-15 at 20:11 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-15 at 21:50 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -22,6 +22,7 @@ this sample's convention.
 """
 
 import argparse
+import os
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
@@ -70,6 +71,14 @@ except ImportError:
         "V": (800, 1600),   # induction
         "X": (1600, 2560),  # collection (labeled 'X', not 'Z', in this data)
     }
+
+# truth.py reads a truthX.h5 (generator PDG/momentum/vertex); optional
+try:
+    import truth as truthmod
+    _HAVE_TRUTH = True
+except ImportError:
+    truthmod = None
+    _HAVE_TRUTH = False
 
 # how to combine pixels when rebinning (see --rebin)
 REDUCERS = {"sum": np.sum, "mean": np.mean, "max": np.max}
@@ -171,10 +180,10 @@ def draw_wires(data, c0=0, c1=None, t0=0, t1=None,
     if logscale:
         norm, dcmap, _ = _log_norm_cmap(cmap, vmin, vmax)
         im = ax.imshow(z, extent=[c0, ce1, t0, te1], aspect='auto',
-                       interpolation='nearest', norm=norm, cmap=dcmap)
+                       interpolation='nearest', norm=norm, cmap=dcmap, rasterized=True)
     else:
         im = ax.imshow(z, extent=[c0, ce1, t0, te1], aspect='auto',
-                       interpolation='nearest', vmin=vmin, vmax=vmax, cmap=cmap)
+                       interpolation='nearest', vmin=vmin, vmax=vmax, cmap=cmap, rasterized=True)
 
     divider = make_axes_locatable(ax)
     cax = divider.append_axes("right", "3%", pad="2%")
@@ -283,9 +292,9 @@ def draw_apa_panels(data, apas=None, views=("U", "V", "X"),
     # sparse single-tick TP hits from being dimmed away, esp. under --log).
     if logscale:
         norm, draw_cmap, _ = _log_norm_cmap(cmap, vmin, vmax)
-        imkw = dict(norm=norm, cmap=draw_cmap, interpolation="nearest")
+        imkw = dict(norm=norm, cmap=draw_cmap, interpolation="nearest", rasterized=True)
     else:
-        imkw = dict(vmin=vmin, vmax=vmax, cmap=cmap, interpolation="nearest")
+        imkw = dict(vmin=vmin, vmax=vmax, cmap=cmap, interpolation="nearest", rasterized=True)
 
     im = None
     for r, ap in enumerate(apas):
@@ -345,7 +354,7 @@ def draw_apa_panels(data, apas=None, views=("U", "V", "X"),
 def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
                cmap='jet', pixelsize=1, reduce='sum', only_active=True,
                apas=None, suptitle=None, caption=None, peak_cm=None,
-               logscale=False):
+               logscale=False, truth_vertices=None, apa_labels=True):
     """Collection-plane real-space event display: spatial z (beam) on x, drift
     (time * TIME_TICK_CM) on y, with every APA tiled at its true z position.
 
@@ -358,8 +367,11 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
 
     data : 2D array or path to a .npy (n_channels x n_ticks)
     grid : detector grid token ('1x2x6'/'1x2x2'); sets APA z/y placement.
-    caption : optional text drawn under the figure (e.g. truth particle/momentum
-              once that is available -- the .npy itself carries no truth).
+    caption : optional text drawn under the figure (e.g. the truth particle /
+              momentum from the parallel truthX.h5; None -> nothing drawn).
+    truth_vertices : optional list of truth-particle dicts (from truth.py, each
+              with a 'pos' = (x,y,z) cm); a white '+' is drawn at each vertex on
+              the matching y-row strip. None/empty -> no markers.
     peak_cm : if set, crop both axes to a peak_cm x peak_cm box centred on the
               highest-charge pixel (z, drift); None (default) shows the whole
               detector.
@@ -447,9 +459,9 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     # sparse single-tick TP hits from being dimmed away, esp. under --log).
     if logscale:
         norm, draw_cmap, _ = _log_norm_cmap(cmap, vmin, vmax)
-        imkw = dict(norm=norm, cmap=draw_cmap, interpolation="nearest")
+        imkw = dict(norm=norm, cmap=draw_cmap, interpolation="nearest", rasterized=True)
     else:
-        imkw = dict(vmin=vmin, vmax=vmax, cmap=cmap, interpolation="nearest")
+        imkw = dict(vmin=vmin, vmax=vmax, cmap=cmap, interpolation="nearest", rasterized=True)
 
     # one strip per shown y-row (rows computed above); every APA in those rows is
     # drawn, so empty APAs read as zero (blue) and fill the detector band.
@@ -492,11 +504,12 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
         ax.axhline(0.0, color="0.25", lw=0.8, alpha=0.7)
         # APA (detector) number at the top of its z-slab, so numbering is
         # verifiable (x = z in data cm, y = axes fraction via get_xaxis_transform)
-        ax.text(z_centers[zcol], 0.98, "APA {}".format(ap),
-                transform=ax.get_xaxis_transform(), ha="center", va="top",
-                fontsize=8, color="0.85",
-                bbox=dict(boxstyle="round,pad=0.15", fc="0.15", ec="none",
-                          alpha=0.55))
+        if apa_labels:
+            ax.text(z_centers[zcol], 0.98, "APA {}".format(ap),
+                    transform=ax.get_xaxis_transform(), ha="center", va="top",
+                    fontsize=8, color="0.85",
+                    bbox=dict(boxstyle="round,pad=0.15", fc="0.15", ec="none",
+                              alpha=0.55))
 
     equal = False
     if peak_cm and peak["z"] is not None:
@@ -525,7 +538,18 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
             ax.set_aspect("equal", adjustable="box")
     axrows[-1].set_xlabel("beam z (cm)")
 
-    fig.subplots_adjust(left=0.09, right=0.9, top=0.92, bottom=0.1, hspace=0.12)
+    # White '+' at each truth vertex: this view is (beam z, drift x), so plot at
+    # (pos_z, pos_x) on the strip whose y-row centre is nearest the vertex's y.
+    for q in (truth_vertices or []):
+        vx, vy, vz = q["pos"]            # x=drift, y=vertical, z=beam (cm)
+        yrow = int(np.argmin([abs(vy - yc) for yc in y_centers]))
+        ax = row_ax.get(yrow)
+        if ax is None:
+            continue                     # vertex's y-row not among the shown rows
+        ax.plot(vz, vx, marker="+", color="white", ms=1.75, mew=0.5, zorder=10)
+
+    bottom = 0.22 if caption else 0.1    # extra room so caption clears the x-label
+    fig.subplots_adjust(left=0.09, right=0.9, top=0.92, bottom=bottom, hspace=0.12)
     # Put the colorbar right after the LAST APA: when equal aspect shrinks the
     # axes, a fixed x leaves the scale stranded far to the right, so place it at
     # the drawn axes' real right edge. Draw first to realize the box positions.
@@ -550,7 +574,7 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
         + _pixel_tag(pixelsize, reduce)
     fig.suptitle(suptitle)
     if caption:
-        fig.text(0.5, 0.012, caption, ha="center", va="bottom", fontsize=9)
+        fig.text(0.5, 0.06, caption, ha="center", va="bottom", fontsize=11)
     return fig, axrows
 
 
@@ -629,7 +653,25 @@ def main():
     p.add_argument('--rebin', choices=['sum', 'mean', 'max'], default='sum',
                    help='how to combine rebinned pixels (default sum); '
                         'sum raises values up to N^2, so raise --vmax')
+    p.add_argument('--truth', default=None, metavar='TRUTH.H5',
+                   help='generator truth file (truthX.h5) for --tiled: writes the '
+                        'primary particle type + momentum under the image. If '
+                        'omitted, the parallel truthX.h5 next to the eventX.npy '
+                        'is used when present; if there is no truth file, none '
+                        'of this is drawn')
+    p.add_argument('--show_int', action='store_true',
+                   help='with --tiled + a truth file, also mark each primary '
+                        "particle's vertex with a white + (default off)")
+    p.add_argument('--no-apa-labels', dest='apa_labels', action='store_false',
+                   help='with --tiled, hide the "APA N" number labels '
+                        '(shown by default)')
     p.add_argument('-o', '--out', default=None, help='save image to this path')
+    p.add_argument('--dpi', type=int, default=150,
+                   help='output resolution for raster formats (default 150); '
+                        'raise it (e.g. --dpi 300) for crisper labels and the '
+                        'vertex + when zooming, or save to a .pdf/.svg path for '
+                        'fully vector text and lines (the charge image stays '
+                        'rasterized so the file stays small)')
     args = p.parse_args()
     if args.autoscale:
         args.vmax = None  # autoscale the maximum to the data
@@ -641,12 +683,25 @@ def main():
         apas = None
         if args.apas:
             apas = [int(x) for x in args.apas.split(',') if x != '']
+        # truth: explicit --truth wins; else the parallel truthX.h5 if it exists.
+        # No truth file -> no caption, no vertex marker (silently skipped).
+        caption, tverts = None, None
+        if _HAVE_TRUTH:
+            tpath = args.truth or truthmod.truth_path_for(args.file)
+            if tpath and os.path.exists(tpath):
+                tparts = truthmod.load_truth(tpath)
+                caption = truthmod.describe(tparts, tex=True)   # mathtext on image
+                tverts = tparts if args.show_int else None      # + only w/ --show_int
+                print(truthmod.describe(tparts))                # plain for console
+            elif args.truth:
+                print("truth: file not found:", args.truth)
         fig, axes = draw_tiled(
             data, grid=args.grid, t0=args.t0, t1=args.t1,
             vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
             pixelsize=args.pixelsize, reduce=args.rebin,
             only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
-            logscale=args.log,
+            logscale=args.log, caption=caption, truth_vertices=tverts,
+            apa_labels=args.apa_labels,
             suptitle="collection-plane real-space event  ({})".format(args.file))
         print("drew tiled real-space event ({} grid)".format(args.grid))
     elif args.panels:
@@ -685,7 +740,7 @@ def main():
         fig.tight_layout()
 
     if args.out:
-        fig.savefig(args.out, dpi=150)
+        fig.savefig(args.out, dpi=args.dpi)
         print("saved", args.out)
     else:
         plt.show()
