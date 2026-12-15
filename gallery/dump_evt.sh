@@ -1,3 +1,5 @@
+# script to dump events from a root file into numpy arrays and h5 files for display
+
 input=$1
 num=$2
 if [ -z "$input" ]; then
@@ -9,9 +11,14 @@ if [ -z "$num   " ]; then
     exit 1
 fi
 
+# make the output name
+oname=$(basename -- "$input" .root)
+echo "output will be ${oname}_event_index"
 for event_index in $(seq 0 $num); do
-    event=$((event_index + 1))
-    echo "Dumping event $event from $input"
-    python dump_mctruth.py -i $input -e $event -o truth$event_index.h5 --tag=generator
-    python dump_wires.py -i $input -e $event -o event$event_index --tag=tpcrawdecoder:gauss
-done    
+    event=$((event_index + 0))
+    #event = ${event_index}
+    echo "Dumping event $event from $input to ${oname}_event_${event}.npy "
+    python dump_mctruth.py -i $input -e $event -o ${oname}_truth_${event}.h5 --tag=generator
+    python dump_wires.py -i $input -e $event -o ${oname}_event_${event}.npy --tag=tpcrawdecoder:gauss
+    gzip ${oname}_event_${event}.npy
+done

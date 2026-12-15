@@ -1,4 +1,4 @@
-from utils import read_header, provide_list, header_handle
+from utils import read_header, provide_list, handle_header
 from classes import mctruthv
 from ROOT import vector, string
 from ROOT.gallery import Event
@@ -18,7 +18,7 @@ if __name__ == '__main__':
     args = parser.parse_args()
 
 
-    header_handle()
+    handle_header()
     provide_list(mctruthv)
 
     ev = Event(vector(string)(1, args.i))
