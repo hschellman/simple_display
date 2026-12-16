@@ -120,12 +120,12 @@ def grid_params(grid_or_path):
 #   timing.time_tick_cm          = 0.082   cm per time tick (drift conversion)
 #   geometry.apa_width_cm        = 4.7     APA plane thickness in drift (x)
 #   geometry.wire_pitch_collection_cm = 0.479  collection wire pitch (in-plane)
-#   geometry.apa_length_cm       = 230.0   APA extent along z
+#   geometry.APA_ACTIVE_LENGTH_cm       = 230.0   APA extent along z
 TIME_TICK_CM = 0.082              # cm per 'time'/tick (drift distance per tick)
 APA_WIDTH_CM = 4.7                # APA thickness along x; half-width offsets |x|
 WIRE_PITCH_COLLECTION_CM = 0.479  # collection wire pitch (=230/480; TDR: 4.8 mm)
-APA_LENGTH_CM = 230.0             # APA ACTIVE extent along z (TDR active width)
-APA_HEIGHT_CM = 598.4             # APA ACTIVE extent along y (TDR active height)
+APA_ACTIVE_LENGTH_CM = 230.0             # APA ACTIVE extent along z (TDR active width)
+APA_ACTIVE_HEIGHT_CM = 598.4             # APA ACTIVE extent along y (TDR active height)
 #
 # Authoritative APA design parameters, DUNE TDR Vol.4 Table 2.3 + its figures
 # (iopscience 10.1088/1748-0221/15/08/T08010, see docs/APAspec.md). The physical
@@ -177,7 +177,7 @@ DRIFT_V_CM_PER_US = TIME_TICK_CM / TICK_US  # => 0.164 cm/us, matching 0.082/tic
 def _z_centers(n_zcol):
     """z-column centres (cm): APA 0's active edge at z=0, uniform TDR pitch."""
     pitch = APA_PHYS_LENGTH_CM + APA_GAP_Z_CM
-    return [APA_LENGTH_CM / 2.0 + i * pitch for i in range(n_zcol)]
+    return [APA_ACTIVE_LENGTH_CM / 2.0 + i * pitch for i in range(n_zcol)]
 
 
 def _y_centers(n_yrow):
@@ -191,8 +191,8 @@ def _grid_extents(n_zcol, n_yrow):
     zc = _z_centers(n_zcol)
     yc = _y_centers(n_yrow)
     x = (-X_CATHODE_CM, X_CATHODE_CM)
-    y = (yc[0] - APA_HEIGHT_CM / 2.0, yc[-1] + APA_HEIGHT_CM / 2.0)
-    z = (0.0, zc[-1] + APA_LENGTH_CM / 2.0)
+    y = (yc[0] - APA_ACTIVE_HEIGHT_CM / 2.0, yc[-1] + APA_ACTIVE_HEIGHT_CM / 2.0)
+    z = (0.0, zc[-1] + APA_ACTIVE_LENGTH_CM / 2.0)
     return x, y, z
 
 
@@ -285,7 +285,7 @@ def collection_z(detector, detector_channel, grid_or_path=DEFAULT_GRID):
     Ports online-pointing-utils calculate_position()'s collection z, but anchors
     each APA's wire 0 to the calibrated APA z-centre (apa_centers) so it shares
     the frame used by the particle display. Each APA's 960 collection channels
-    are two drift faces of 480 wires; BOTH faces map to the same 0..APA_LENGTH_CM
+    are two drift faces of 480 wires; BOTH faces map to the same 0..APA_ACTIVE_LENGTH_CM
     wire range, so det_chan and det_chan+480 give the same z. Scalar or array in,
     array out. (Induction U/V have no clean per-TP z and are not handled here.)
     """
@@ -293,7 +293,7 @@ def collection_z(detector, detector_channel, grid_or_path=DEFAULT_GRID):
     dch = np.asarray(detector_channel, float)
     zc, _ = apa_centers(grid_or_path)
     zc = np.asarray(zc, float)
-    z_start = zc[det // 2] - APA_LENGTH_CM / 2.0           # APA's low-z edge
+    z_start = zc[det // 2] - APA_ACTIVE_LENGTH_CM / 2.0           # APA's low-z edge
     wires_per_face = (CHANS_PER_APA - 1600) // 2           # 960/2 = 480
     z_off = ((dch - 1600) % wires_per_face) * WIRE_PITCH_COLLECTION_CM
     return z_start + z_off
@@ -316,8 +316,8 @@ def apa_grid_lines(grid_or_path=DEFAULT_GRID):
     """APA boundary positions for overlaying on Z-X / Z-Y real-space plots.
 
     Returns a dict:
-        z_slabs      : (lo, hi) z-extent per column, ACTIVE   (APA_LENGTH_CM)
-        y_slabs      : (lo, hi) y-extent per row,    ACTIVE   (APA_HEIGHT_CM)
+        z_slabs      : (lo, hi) z-extent per column, ACTIVE   (APA_ACTIVE_LENGTH_CM)
+        y_slabs      : (lo, hi) y-extent per row,    ACTIVE   (APA_ACTIVE_HEIGHT_CM)
         z_slabs_phys : (lo, hi) z-extent per column, PHYSICAL (APA_PHYS_LENGTH_CM)
         y_slabs_phys : (lo, hi) y-extent per row,    PHYSICAL (APA_PHYS_HEIGHT_CM)
         x_range      : (lo, hi) full drift extent (cathode to cathode)
@@ -332,8 +332,8 @@ def apa_grid_lines(grid_or_path=DEFAULT_GRID):
     def slab(c, w):
         return (c - w / 2.0, c + w / 2.0)
 
-    return {"z_slabs":      [slab(c, APA_LENGTH_CM) for c in zc],
-            "y_slabs":      [slab(c, APA_HEIGHT_CM) for c in yc],
+    return {"z_slabs":      [slab(c, APA_ACTIVE_LENGTH_CM) for c in zc],
+            "y_slabs":      [slab(c, APA_ACTIVE_HEIGHT_CM) for c in yc],
             "z_slabs_phys": [slab(c, APA_PHYS_LENGTH_CM) for c in zc],
             "y_slabs_phys": [slab(c, APA_PHYS_HEIGHT_CM) for c in yc],
             "x_range": GRIDS.get(
