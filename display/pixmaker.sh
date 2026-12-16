@@ -5,14 +5,17 @@ num=$2
 if [ -z "$num" ]; then
   echo "Usage: $0 <path> <num>"
 fi
+localname=$(basename "$path")
 # NOTE: {0..$num} does NOT work -- brace expansion happens before $num is
 # substituted, so it stays the literal string "{0..$num}". Use an arithmetic
 # loop (or: for event in $(seq 0 "$num")).
 for ((event = 0; event < num; event++)); do
   echo "Processing event $event"
-    gunzip -c ${path}_event_${event}.npy.gz > tmp.npy
-    #python draw_wires.py -f tmp.npy --truth ${path}_truth_${event}.h5 --tiled --pixelsize=1 --log -o test${event}.png --
-    python draw_wires.py -f tmp.npy --truth ${path}_truth_${event}.h5 --tiled --pixelsize=1 --log -o test${event}.png --apas 3,5,7,9 --vmax 500 --show_int --dpi 300 --no-apa-labels
-    rm tmp.npy
-  # Add your processing commands here
+    gunzip -c ${path}_event_${event}.npy.gz > ${localname}_event_${event}_tmp.npy
+    cp ${path}_truth_${event}.h5 ${localname}_truth_${event}_tmp.h5
+    python draw_wires.py -f ${localname}_event_${event}_tmp.npy --truth=${localname}_truth_${event}_tmp.h5 --tiled --pixelsize=1 --log -o ${localname}_${event}.png --apas 3,5,7,9 --vmax 500 --show_int --dpi 300 --no-apa-labels
+    rm ${localname}_event_${event}_tmp.npy
 done
+
+# example is 
+# ./pixmaker.sh /Volumes/DUNE_data/reco_particles5GeV_10 10
