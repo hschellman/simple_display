@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-16 at 00:16 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-16 at 17:01 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -369,10 +369,70 @@ def draw_apa_panels(data, apas=None, views=("U", "V", "X"),
     return fig, axes
 
 
+def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
+    """Render a right-side truth panel inside `box` = (x0, x1, y0, y1) in figure
+    fractions: a small header (run/event, interaction vertex) then one row per
+    generator particle giving its name and momentum |p| in MeV.
+
+    Monospace text, laid out in as many columns as needed (1-3) so even a busy
+    neutrino final state (tens of particles) fits the panel height at a legible
+    size. Returns nothing; draws directly on the figure."""
+    x0, x1, y0, y1 = box
+    # header lines are kept narrow (<= one data-column width, ~16 chars) so they
+    # never overrun into the next packed column.
+    header = []
+    if run_event:
+        # DUNE doesn't really use subrun, so only run + event are shown (any
+        # parsed subrun is kept in the dict but not displayed).
+        if run_event.get("run") is not None:
+            header.append("run {}".format(run_event["run"]))
+        if run_event.get("event") is not None:
+            header.append("evt {}".format(run_event["event"]))
+    if vertex is not None:
+        header.append("vertex (cm):")
+        header.append(" x={:+.1f}".format(vertex[0]))
+        header.append(" y={:+.1f}".format(vertex[1]))
+        header.append(" z={:+.1f}".format(vertex[2]))
+    header.append("")
+    header.append("{:<9}{:>7}".format("particle", "p[MeV]"))
+    header.append("-" * 16)
+    rows = ["{:<9}{:>7.1f}".format(q["name"][:9], q["p"] * 1000.0) for q in parts]
+
+    fig_w, fig_h = fig.get_figwidth(), fig.get_figheight()
+    avail_h = (y1 - y0) * fig_h          # inches
+    avail_w = (x1 - x0) * fig_w          # inches
+
+    # choose column count (1..3) + font so header+rows fit the panel
+    ncol, fpt = 1, 5.0
+    for nc in (1, 2, 3):
+        per = -(-len(rows) // nc)                 # rows per column (ceil)
+        col0_lines = len(header) + per            # header lives in column 0
+        max_lines = max(col0_lines, per)
+        fpt_h = avail_h * 72.0 / (1.3 * max(max_lines, 1))     # fit by height
+        fpt_w = (avail_w / nc) * 72.0 / (0.62 * 17.5)          # fit 17-char cols
+        cand = min(fpt_h, fpt_w, 9.0)
+        if cand >= 5.0 or nc == 3:
+            ncol, fpt = nc, max(cand, 3.8)
+            break
+
+    per = -(-len(rows) // ncol)
+    # pack columns left with a small gap (one column is ~17 monospace chars
+    # wide) rather than spreading them evenly across the whole panel.
+    char_in = 0.62 * fpt / 72.0
+    step = min((char_in * 17.5 + 0.12) / fig_w, (x1 - x0) / ncol)
+    for c in range(ncol):
+        lines = list(header) if c == 0 else []
+        lines += rows[c * per:(c + 1) * per]
+        fig.text(x0 + c * step, y1, "\n".join(lines), ha="left", va="top",
+                 family="monospace", fontsize=fpt,
+                 linespacing=1.25, color="0.1")
+
+
 def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
                cmap='jet', pixelsize=1, reduce='sum', only_active=True,
                apas=None, suptitle=None, caption=None, peak_cm=None,
-               logscale=False, truth_vertices=None, apa_labels=True):
+               logscale=False, truth_vertices=None, apa_labels=True,
+               truth_parts=None, run_event=None):
     """Collection-plane real-space event display: spatial z (beam) on x, drift
     (time * TIME_TICK_CM) on y, with every APA tiled at its true z position.
 
@@ -390,6 +450,12 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     truth_vertices : optional list of truth-particle dicts (from truth.py, each
               with a 'pos' = (x,y,z) cm); a white '+' is drawn at each vertex on
               the matching y-row strip. None/empty -> no markers.
+    truth_parts : optional full list of generator-particle dicts (truth.py); when
+              given, a right-side table lists every particle's name and |p| (MeV)
+              with a run/event + vertex header, and the bottom caption is dropped
+              (the table carries the same info). None -> no table.
+    run_event : optional {'run','subrun','event'} dict (truth.run_event_for) shown
+              in the table header. None -> that header line is omitted.
     peak_cm : if set, crop both axes to a peak_cm x peak_cm box centred on the
               highest-charge pixel (z, drift); None (default) shows the whole
               detector.
@@ -409,7 +475,7 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     gp = geom.grid_params(grid)
     n_yrow, n_zcol = gp["n_yrow"], gp["n_zcol"]
     pitch, tick_cm = geom.WIRE_PITCH_COLLECTION_CM, geom.TIME_TICK_CM
-    half = geom.APA_LENGTH_CM / 2.0
+    half = geom.APA_ACTIVE_LENGTH_CM / 2.0
 
     n_apa = nchan // CHANS_PER_APA
 
@@ -483,9 +549,13 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
 
     # one strip per shown y-row (rows computed above); every APA in those rows is
     # drawn, so empty APAs read as zero (blue) and fill the detector band.
+    # When a truth-particle table is requested, widen the figure to make room
+    # for a right-side panel (the plot keeps ~14 in; the table gets the rest).
+    has_table = bool(truth_parts)
+    fig_w = 19.0 if has_table else 14.0
     nrow = len(rows)
     fig, axrows = plt.subplots(nrow, 1, squeeze=False, sharex=True, sharey=True,
-                               figsize=(14, 4.0 * nrow))
+                               figsize=(fig_w, 4.0 * nrow))
     axrows = axrows[:, 0]
     row_ax = {yr: axrows[i] for i, yr in enumerate(rows)}  # rows desc -> +y top
 
@@ -566,8 +636,13 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
             continue                     # vertex's y-row not among the shown rows
         ax.plot(vz, vx, marker="+", color="white", ms=1.75, mew=0.5, zorder=10)
 
-    bottom = 0.22 if caption else 0.1    # extra room so caption clears the x-label
-    fig.subplots_adjust(left=0.09, right=0.9, top=0.92, bottom=bottom, hspace=0.12)
+    # caption is suppressed when the right-side table is shown (it carries the
+    # same info and more); keep the deeper bottom margin only for a caption.
+    show_caption = bool(caption) and not has_table
+    plot_right = 0.62 if has_table else 0.9
+    bottom = 0.22 if show_caption else 0.1   # room so caption clears the x-label
+    fig.subplots_adjust(left=0.09, right=plot_right, top=0.92, bottom=bottom,
+                        hspace=0.12)
     # Put the colorbar right after the LAST APA: when equal aspect shrinks the
     # axes, a fixed x leaves the scale stranded far to the right, so place it at
     # the drawn axes' real right edge. Draw first to realize the box positions.
@@ -578,7 +653,8 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     x1 = max(b.x1 for b in boxes)
     y0 = min(b.y0 for b in boxes)
     y1 = max(b.y1 for b in boxes)
-    cax = fig.add_axes([min(x1 + 0.012, 0.94), y0, 0.012, y1 - y0])
+    cb_cap = 0.66 if has_table else 0.94     # keep the bar clear of the table
+    cax = fig.add_axes([min(x1 + 0.012, cb_cap), y0, 0.012, y1 - y0])
     if logscale:
         sm = mpl.cm.ScalarMappable(norm=norm, cmap=draw_cmap)
     else:
@@ -588,10 +664,16 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     cb = fig.colorbar(sm, cax=cax)
     cb.set_label("Charge/tick/channel (ke)" + (" [log]" if logscale else ""))
 
+    # right-side truth table (run/event, vertex, particle list + momenta)
+    if has_table:
+        vtx = tuple(float(v) for v in truth_parts[0]["pos"])
+        _draw_truth_table(fig, (0.72, 0.99, y0, y1), truth_parts,
+                          run_event=run_event, vertex=vtx)
+
     suptitle = (suptitle or "collection-plane real-space event") \
         + _pixel_tag(pixelsize, reduce)
-    fig.suptitle(suptitle)
-    if caption:
+    fig.suptitle(suptitle, x=(0.09 + plot_right) / 2.0 if has_table else 0.5)
+    if show_caption:
         fig.text(0.5, 0.06, caption, ha="center", va="bottom", fontsize=11)
     return fig, axrows
 
@@ -702,15 +784,18 @@ def main():
         if args.apas:
             apas = [int(x) for x in args.apas.split(',') if x != '']
         # truth: explicit --truth wins; else the parallel truthX.h5 if it exists.
-        # No truth file -> no caption, no vertex marker (silently skipped).
-        caption, tverts = None, None
+        # No truth file -> no table, no caption, no vertex marker (silent skip).
+        caption, tverts, tparts, rinfo = None, None, None, None
         if _HAVE_TRUTH:
             tpath = args.truth or truthmod.truth_path_for(args.file)
             if tpath and os.path.exists(tpath):
-                tparts = truthmod.load_truth(tpath)
-                caption = truthmod.describe(tparts, tex=True)   # mathtext on image
+                tparts = truthmod.load_truth(tpath)             # all gen particles
                 tverts = tparts if args.show_int else None      # + only w/ --show_int
-                print(truthmod.describe(tparts))                # plain for console
+                rinfo = (truthmod.run_event_for(tpath)          # run/event from name
+                         or truthmod.run_event_for(args.file))  # (truth file carries it)
+                caption = truthmod.describe(tparts, tex=True)   # fallback (no table)
+                print("truth: {} particle(s) at vertex {}".format(
+                    len(tparts), truthmod.vertex_of(tparts)))
             elif args.truth:
                 print("truth: file not found:", args.truth)
         fig, axes = draw_tiled(
@@ -719,7 +804,7 @@ def main():
             pixelsize=args.pixelsize, reduce=args.rebin,
             only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
             logscale=args.log, caption=caption, truth_vertices=tverts,
-            apa_labels=args.apa_labels,
+            apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
             suptitle="collection-plane real-space event  ({})".format(args.file))
         print("drew tiled real-space event ({} grid)".format(args.grid))
     elif args.panels:
