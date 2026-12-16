@@ -15,6 +15,7 @@ for ((event = 0; event < num; event++)); do
     cp ${path}_truth_${event}.h5 ${localname}_truth_${event}_tmp.h5
     python draw_wires.py -f ${localname}_event_${event}_tmp.npy --truth=${localname}_truth_${event}_tmp.h5 --tiled --pixelsize=1 --log -o ${localname}_${event}.png --apas 3,5,7,9 --vmax 500 --show_int --dpi 300 --no-apa-labels
     rm ${localname}_event_${event}_tmp.npy
+    rm ${localname}_truth_${event}_tmp.h5
 done
 
 # example is 
