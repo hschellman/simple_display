@@ -1,16 +1,28 @@
 #!/usr/bin/env python
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-15 at 20:02 UTC
 """
+Claude wrote this documentation with checks from me.
+
+I provided the reference to the TDR and the table in docs/APAspec.md
+
+We used simulation of trigger primitives from the official 2025 production
+to check the mapping of channels into APA, view and physical location.
+
 Channel <-> (view, APA) <-> real-space geometry for the DUNE 10kt 1x2x6
 central-APA sample (dump_wires.npy / the triggerana TP ntuple).
 
-Coordinate system (right-handed), per DUNE HD 1x2x6, Eur. Phys. J. C (2026)
-86:904, Fig. 1:  x = drift (short horizontal), y = vertical, z = beam (the long
+Coordinate system (right-handed), per DUNE HD 1x2x6,
+
+Citation B. Abi et al 2020 JINST 15 T08010
+DOI 10.1088/1748-0221/15/08/T08010
+ 
+Fig. 1:  x = drift (short horizontal), y = vertical, z = beam (the long
 axis). The APA plane sits at x~0 with cathodes (CPAs) on BOTH +/-x sides, so x
 is signed. The "1x2x6" token = 1 (x) x 2 (y) x 6 (z) APAs; the figure's red-box
 dimensions (z~14 m, y~12 m, x~7 m) agree with the calibrated GRIDS below. The
 collection plane is the paper's "w" (vertical wires along y, measuring z) =
-this sample's "X"; u, v are the angled inductions.
+this sample's "X"; u, v are the angled induction planes.
+
 
 Two conversions live here so the drawing scripts don't duplicate them:
 
