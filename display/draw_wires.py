@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-16 at 17:01 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-16 at 21:38 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -374,29 +374,33 @@ def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
     fractions: a small header (run/event, interaction vertex) then one row per
     generator particle giving its name and momentum |p| in MeV.
 
-    Monospace text, laid out in as many columns as needed (1-3) so even a busy
-    neutrino final state (tens of particles) fits the panel height at a legible
-    size. Returns nothing; draws directly on the figure."""
+    Particle names use the matplotlib-mathtext forms (pdg_tex, e.g. $\\pi^0$),
+    which are not monospace, so each column is drawn as TWO aligned pieces -- the
+    names left-aligned, the momenta right-aligned at a fixed x -- instead of one
+    space-padded block, so the numbers still line up. Laid out in as many columns
+    as needed (1-3) so even a busy neutrino final state (tens of particles) fits
+    the panel height at a legible size. Returns nothing; draws on the figure."""
     x0, x1, y0, y1 = box
-    # header lines are kept narrow (<= one data-column width, ~16 chars) so they
-    # never overrun into the next packed column.
-    header = []
+    # (left, right) pairs: left = name (mathtext) / header label, right = value.
+    # Header lines keep right empty so only the particle rows carry a number.
+    head = []
     if run_event:
         # DUNE doesn't really use subrun, so only run + event are shown (any
         # parsed subrun is kept in the dict but not displayed).
         if run_event.get("run") is not None:
-            header.append("run {}".format(run_event["run"]))
+            head.append(("run {}".format(run_event["run"]), ""))
         if run_event.get("event") is not None:
-            header.append("evt {}".format(run_event["event"]))
+            head.append(("evt {}".format(run_event["event"]), ""))
     if vertex is not None:
-        header.append("vertex (cm):")
-        header.append(" x={:+.1f}".format(vertex[0]))
-        header.append(" y={:+.1f}".format(vertex[1]))
-        header.append(" z={:+.1f}".format(vertex[2]))
-    header.append("")
-    header.append("{:<9}{:>7}".format("particle", "p[MeV]"))
-    header.append("-" * 16)
-    rows = ["{:<9}{:>7.1f}".format(q["name"][:9], q["p"] * 1000.0) for q in parts]
+        head.append(("vertex (cm):", ""))
+        head.append((" x={:+.1f}".format(vertex[0]), ""))
+        head.append((" y={:+.1f}".format(vertex[1]), ""))
+        head.append((" z={:+.1f}".format(vertex[2]), ""))
+    head.append(("", ""))
+    head.append(("particle", "p[MeV]"))
+    head.append(("─" * 8, "─" * 6))
+    rows = [(q.get("tex", q["name"]), "{:.1f}".format(q["p"] * 1000.0))
+            for q in parts]
 
     fig_w, fig_h = fig.get_figwidth(), fig.get_figheight()
     avail_h = (y1 - y0) * fig_h          # inches
@@ -406,7 +410,7 @@ def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
     ncol, fpt = 1, 5.0
     for nc in (1, 2, 3):
         per = -(-len(rows) // nc)                 # rows per column (ceil)
-        col0_lines = len(header) + per            # header lives in column 0
+        col0_lines = len(head) + per              # header lives in column 0
         max_lines = max(col0_lines, per)
         fpt_h = avail_h * 72.0 / (1.3 * max(max_lines, 1))     # fit by height
         fpt_w = (avail_w / nc) * 72.0 / (0.62 * 17.5)          # fit 17-char cols
@@ -417,15 +421,19 @@ def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
 
     per = -(-len(rows) // ncol)
     # pack columns left with a small gap (one column is ~17 monospace chars
-    # wide) rather than spreading them evenly across the whole panel.
+    # wide) rather than spreading them evenly across the whole panel; the number
+    # column is right-aligned ~15.5 chars in, leaving a gap before the next one.
     char_in = 0.62 * fpt / 72.0
     step = min((char_in * 17.5 + 0.12) / fig_w, (x1 - x0) / ncol)
+    val_off = char_in * 15.5 / fig_w
     for c in range(ncol):
-        lines = list(header) if c == 0 else []
-        lines += rows[c * per:(c + 1) * per]
-        fig.text(x0 + c * step, y1, "\n".join(lines), ha="left", va="top",
-                 family="monospace", fontsize=fpt,
-                 linespacing=1.25, color="0.1")
+        pairs = (list(head) if c == 0 else []) + rows[c * per:(c + 1) * per]
+        col_x = x0 + c * step
+        tkw = dict(va="top", family="monospace", fontsize=fpt,
+                   linespacing=1.3, color="0.1")
+        fig.text(col_x, y1, "\n".join(L for L, _ in pairs), ha="left", **tkw)
+        fig.text(col_x + val_off, y1, "\n".join(R for _, R in pairs),
+                 ha="right", **tkw)
 
 
 def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
@@ -654,7 +662,8 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     y0 = min(b.y0 for b in boxes)
     y1 = max(b.y1 for b in boxes)
     cb_cap = 0.66 if has_table else 0.94     # keep the bar clear of the table
-    cax = fig.add_axes([min(x1 + 0.012, cb_cap), y0, 0.012, y1 - y0])
+    cbx = min(x1 + 0.012, cb_cap)            # colorbar left edge
+    cax = fig.add_axes([cbx, y0, 0.012, y1 - y0])
     if logscale:
         sm = mpl.cm.ScalarMappable(norm=norm, cmap=draw_cmap)
     else:
@@ -664,10 +673,13 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     cb = fig.colorbar(sm, cax=cax)
     cb.set_label("Charge/tick/channel (ke)" + (" [log]" if logscale else ""))
 
-    # right-side truth table (run/event, vertex, particle list + momenta)
+    # right-side truth table (run/event, vertex, particle list + momenta),
+    # tucked just right of the colorbar (+ its label) so it tracks the plot/bar
+    # and the empty space ends up on the far right, easy to crop off.
     if has_table:
         vtx = tuple(float(v) for v in truth_parts[0]["pos"])
-        _draw_truth_table(fig, (0.72, 0.99, y0, y1), truth_parts,
+        tbl_left = cbx + 0.012 + 0.045       # bar width + its vertical label
+        _draw_truth_table(fig, (tbl_left, 0.995, y0, y1), truth_parts,
                           run_event=run_event, vertex=vtx)
 
     suptitle = (suptitle or "collection-plane real-space event") \
@@ -762,6 +774,10 @@ def main():
     p.add_argument('--show_int', action='store_true',
                    help='with --tiled + a truth file, also mark each primary '
                         "particle's vertex with a white + (default off)")
+    p.add_argument('--show_genie', action='store_true',
+                   help='with --tiled, keep GENIE pseudo-particles (PDG '
+                        '2000000xxx: HadrBlob, nuclRemn, bindino, ...) in the '
+                        'truth table; default off (they are hidden)')
     p.add_argument('--no-apa-labels', dest='apa_labels', action='store_false',
                    help='with --tiled, hide the "APA N" number labels '
                         '(shown by default)')
@@ -789,13 +805,20 @@ def main():
         if _HAVE_TRUTH:
             tpath = args.truth or truthmod.truth_path_for(args.file)
             if tpath and os.path.exists(tpath):
-                tparts = truthmod.load_truth(tpath)             # all gen particles
+                allparts = truthmod.load_truth(tpath)           # all gen particles
+                # GENIE pseudo-particles (HadrBlob, nuclRemn, ...) are hidden
+                # unless --show_genie; they are internal bookkeeping, not physical.
+                tparts = (allparts if args.show_genie
+                          else truthmod.strip_pseudo(allparts))
                 tverts = tparts if args.show_int else None      # + only w/ --show_int
-                rinfo = (truthmod.run_event_for(tpath)          # run/event from name
-                         or truthmod.run_event_for(args.file))  # (truth file carries it)
+                rinfo = (truthmod.run_event_from_h5(tpath)      # authoritative
+                         or truthmod.run_event_for(tpath)       # else from name
+                         or truthmod.run_event_for(args.file))
                 caption = truthmod.describe(tparts, tex=True)   # fallback (no table)
-                print("truth: {} particle(s) at vertex {}".format(
-                    len(tparts), truthmod.vertex_of(tparts)))
+                nhid = len(allparts) - len(tparts)
+                print("truth: {} particle(s) at vertex {}{}".format(
+                    len(tparts), truthmod.vertex_of(allparts),
+                    " ({} GENIE pseudo hidden)".format(nhid) if nhid else ""))
             elif args.truth:
                 print("truth: file not found:", args.truth)
         fig, axes = draw_tiled(
