@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-15 at 21:50 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-16 at 00:16 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -23,6 +23,7 @@ this sample's convention.
 
 import argparse
 import os
+import sys
 import numpy as np
 import matplotlib as mpl
 import matplotlib.pyplot as plt
@@ -55,6 +56,21 @@ for _cm, _name in ((_BLUEORANGE, "blueorange"), (_MICROBOONE, "microboone")):
     except (ValueError, AttributeError):
         pass   # already registered, or very old matplotlib
 
+def _warn_import(modname, exc):
+    """Announce a failed optional import on stderr so a missing or broken
+    module is visible instead of being silently skipped. Distinguishes the
+    module file simply not being on sys.path (a broken install) from a module
+    that is present but fails to import (a missing sub-dependency or a bug in
+    it) -- the latter is usually the more important thing to know about."""
+    if isinstance(exc, ModuleNotFoundError) and getattr(exc, "name", None) == modname:
+        print("warning: optional module '{}' not found on sys.path -- "
+              "its features are disabled".format(modname), file=sys.stderr)
+    else:
+        print("warning: optional module '{}' present but failed to import "
+              "({}: {}) -- its features are disabled".format(
+                  modname, type(exc).__name__, exc), file=sys.stderr)
+
+
 # DUNE APA channel layout (2560 channels/APA, 3 planes). Single source of
 # truth is geometry.py (calibrated from the triggerana ntuple); fall back to a
 # local copy if that module can't be imported.
@@ -62,7 +78,8 @@ try:
     import geometry as geom
     from geometry import CHANS_PER_APA, APA_VIEWS
     _HAVE_GEOM = True
-except ImportError:
+except ImportError as _e:
+    _warn_import("geometry", _e)
     geom = None
     _HAVE_GEOM = False
     CHANS_PER_APA = 2560
@@ -76,7 +93,8 @@ except ImportError:
 try:
     import truth as truthmod
     _HAVE_TRUTH = True
-except ImportError:
+except ImportError as _e:
+    _warn_import("truth", _e)
     truthmod = None
     _HAVE_TRUTH = False
 
