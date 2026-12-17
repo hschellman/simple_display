@@ -18,7 +18,7 @@ for event_index in $(seq 0 $num); do
     event=$((event_index + 0))
     #event = ${event_index}
     echo "Dumping event $event from $input to ${oname}_event_${event}.npy "
-    python dump_mctruth.py -i $input -e $event -o ${oname}_truth_${event}.h5 --tag=generator
+    python dump_mcinfo.py -i $input -e $event -o ${oname}_truth_${event}.h5 --tag=generator
     python dump_wires.py -i $input -e $event -o ${oname}_event_${event}.npy --tag=tpcrawdecoder:gauss
     gzip ${oname}_event_${event}.npy
 done
