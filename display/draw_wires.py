@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-17 at 03:00 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-17 at 03:13 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -652,7 +652,11 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
         ylim = gp["x"]
         equal = True
     else:
+        # whole-detector view: keep equal cm scaling on both axes so a track's
+        # real angle is preserved (drift x : beam z = 1:1) instead of being
+        # stretched horizontally to fill the frame.
         xlim, ylim = gp["z"], gp["x"]
+        equal = True
     for yrow, ax in row_ax.items():
         ax.set_ylabel("y-row {} ({:+.0f} cm)\ndrift x (cm)".format(
             yrow, y_centers[yrow]))
@@ -879,7 +883,7 @@ def main():
             only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
             logscale=args.log, caption=caption, truth_vertices=tverts,
             apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
-            suptitle="collection-plane real-space event")
+            suptitle="collection-plane view")
         print("drew tiled real-space event ({} grid)".format(args.grid))
     elif args.panels:
         apas = None
@@ -917,7 +921,10 @@ def main():
         fig.tight_layout()
 
     if args.out:
-        fig.savefig(args.out, dpi=args.dpi)
+        # bbox_inches="tight" crops the saved image to the actual drawn content
+        # (axes, labels, title, truth table) so the wide reserved side margins do
+        # not leave a huge band of white space for narrow (few-APA) events.
+        fig.savefig(args.out, dpi=args.dpi, bbox_inches="tight", pad_inches=0.1)
         print("saved", args.out)
     else:
         plt.show()
