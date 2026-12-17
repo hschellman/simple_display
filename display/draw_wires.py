@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-16 at 21:38 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-17 at 00:01 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -372,7 +372,7 @@ def draw_apa_panels(data, apas=None, views=("U", "V", "X"),
 def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
     """Render a right-side truth panel inside `box` = (x0, x1, y0, y1) in figure
     fractions: a small header (run/event, interaction vertex) then one row per
-    generator particle giving its name and momentum |p| in MeV.
+    generator particle giving its name and kinetic energy T = E - m in MeV.
 
     Particle names use the matplotlib-mathtext forms (pdg_tex, e.g. $\\pi^0$),
     which are not monospace, so each column is drawn as TWO aligned pieces -- the
@@ -396,11 +396,32 @@ def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
         head.append((" x={:+.1f}".format(vertex[0]), ""))
         head.append((" y={:+.1f}".format(vertex[1]), ""))
         head.append((" z={:+.1f}".format(vertex[2]), ""))
+    # incoming beam in its own little block, kept apart from the final state:
+    # the beam neutrino and the (at-rest) target nucleus.
+    init = [q for q in parts if q.get("role") == "initial"]
+    if init:
+        head.append(("", ""))
+        head.append(("incoming:", ""))
+        for q in init:
+            head.append((" " + q.get("tex", q["name"]),
+                         "{:.0f}".format(q["T"] * 1000.0)))
     head.append(("", ""))
-    head.append(("particle", "p[MeV]"))
+    head.append(("particle", "T[MeV]"))
     head.append(("─" * 8, "─" * 6))
-    rows = [(q.get("tex", q["name"]), "{:.1f}".format(q["p"] * 1000.0))
-            for q in parts]
+    # final-state particles (what Geant4 tracks out of the nucleus) are plain;
+    # any intermediate particles that are listed (only with --show_int) are shown
+    # in parentheses -- these decayed or were absorbed inside the nucleus.
+    rows = []
+    for q in parts:
+        role = q.get("role")
+        if role == "initial":
+            continue                              # already in the header block
+        nm = q.get("tex", q["name"])
+        tv = "{:.1f}".format(q["T"] * 1000.0)
+        paren = (role == "intermediate") if role else (not q.get("stable", True))
+        if paren:
+            nm, tv = "(" + nm + ")", "(" + tv + ")"
+        rows.append((nm, tv))
 
     fig_w, fig_h = fig.get_figwidth(), fig.get_figheight()
     avail_h = (y1 - y0) * fig_h          # inches
@@ -772,12 +793,18 @@ def main():
                         'is used when present; if there is no truth file, none '
                         'of this is drawn')
     p.add_argument('--show_int', action='store_true',
-                   help='with --tiled + a truth file, also mark each primary '
-                        "particle's vertex with a white + (default off)")
+                   help='with --tiled + a truth file, also list the intermediate '
+                        'particles (resonances/partons that decayed and FSI-'
+                        'absorbed hadrons -- the stuff that stays inside the '
+                        'nucleus) in the truth table, in parentheses; default '
+                        'off, so only the Geant4-tracked final state and the '
+                        'initial state (beam nu + target) are shown')
     p.add_argument('--show_genie', action='store_true',
-                   help='with --tiled, keep GENIE pseudo-particles (PDG '
-                        '2000000xxx: HadrBlob, nuclRemn, bindino, ...) in the '
-                        'truth table; default off (they are hidden)')
+                   help='with --tiled and --show_int, also include the non-'
+                        'observable bookkeeping objects (GENIE pseudo-particles '
+                        'HadrBlob/nuclRemn/..., and bare partons: quarks, '
+                        'diquarks, hadronisation strings) among the parenthesised '
+                        'intermediate rows; default off')
     p.add_argument('--no-apa-labels', dest='apa_labels', action='store_false',
                    help='with --tiled, hide the "APA N" number labels '
                         '(shown by default)')
@@ -806,19 +833,32 @@ def main():
             tpath = args.truth or truthmod.truth_path_for(args.file)
             if tpath and os.path.exists(tpath):
                 allparts = truthmod.load_truth(tpath)           # all gen particles
-                # GENIE pseudo-particles (HadrBlob, nuclRemn, ...) are hidden
-                # unless --show_genie; they are internal bookkeeping, not physical.
-                tparts = (allparts if args.show_genie
-                          else truthmod.strip_pseudo(allparts))
-                tverts = tparts if args.show_int else None      # + only w/ --show_int
+                # Default: show the initial state (beam nu + target) and the
+                # final state Geant4 actually tracks out of the nucleus. The
+                # intermediate particles (resonances that decayed and FSI-
+                # absorbed hadrons) stay inside the nucleus, so they are hidden
+                # unless --show_int (then parenthesised); the non-observable
+                # bookkeeping (GENIE pseudo + bare partons: quarks, diquarks,
+                # strings) needs --show_genie on top of that.
+                def _keep(q):
+                    if q.get("role") in ("initial", "final"):
+                        return True
+                    if not args.show_int:
+                        return False
+                    return args.show_genie or not truthmod.is_unphysical(q)
+                tparts = [q for q in allparts if _keep(q)]
+                tverts = tparts[:1] if tparts else None         # one + at vertex
                 rinfo = (truthmod.run_event_from_h5(tpath)      # authoritative
                          or truthmod.run_event_for(tpath)       # else from name
                          or truthmod.run_event_for(args.file))
-                caption = truthmod.describe(tparts, tex=True)   # fallback (no table)
-                nhid = len(allparts) - len(tparts)
-                print("truth: {} particle(s) at vertex {}{}".format(
-                    len(tparts), truthmod.vertex_of(allparts),
-                    " ({} GENIE pseudo hidden)".format(nhid) if nhid else ""))
+                caption = truthmod.describe(                     # fallback (no table)
+                    [q for q in tparts if q.get("role") == "final"], tex=True)
+                nfin = sum(1 for q in tparts if q.get("role") == "final")
+                nini = sum(1 for q in tparts if q.get("role") == "initial")
+                print("truth: {} final-state + {} initial at vertex {}"
+                      " ({} intermediate/pseudo hidden)".format(
+                          nfin, nini, truthmod.vertex_of(allparts),
+                          len(allparts) - len(tparts)))
             elif args.truth:
                 print("truth: file not found:", args.truth)
         fig, axes = draw_tiled(
