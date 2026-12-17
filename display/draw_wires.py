@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-17 at 00:01 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-17 at 03:00 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -541,10 +541,10 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     # shared range (one ROOT-style z-axis across the whole event), and track the
     # highest-charge pixel's real (z, drift) for --peak.
     blocks = {}
-    peak = {"val": -np.inf, "z": None, "d": None}
+    peak = {"val": -np.inf, "z": None, "d": None, "yrow": None}
     for ap in apas:
         base = ap * CHANS_PER_APA
-        zcol, _ = geom.apa_rowcol(ap)
+        zcol, aprow = geom.apa_rowcol(ap)
         z0 = z_centers[zcol] - half
         for fname, lo, hi, sgn in faces:
             sub = rebin2d(np.asarray(data[base + lo:base + hi, t0:t1]),
@@ -555,11 +555,21 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
                 v = float(sub[iw, it])
                 if v > peak["val"]:
                     peak.update(
-                        val=v,
+                        val=v, yrow=aprow,
                         z=z0 + (iw + 0.5) * pixelsize * pitch,
                         d=sgn * (it + 0.5) * pixelsize * tick_cm)
-    allvals = np.concatenate([b.ravel() for b in blocks.values() if b.size]) \
-        if blocks else np.array([0.0])
+
+    # --peak with --tiled: the peak sits in one y-row, and the other row(s) of a
+    # selected block are empty, so once the peak pixel is known restrict the drawn
+    # rows (and APAs) to just the peak's row -- one strip instead of an empty
+    # partner row above/below it.
+    if peak_cm is not None and peak["yrow"] is not None:
+        rows = [peak["yrow"]]
+        apas = [ap for ap in apas if geom.apa_rowcol(ap)[1] == peak["yrow"]]
+
+    allvals = np.concatenate(
+        [blocks[(ap, fn)].ravel() for ap in apas for fn, *_ in faces
+         if blocks[(ap, fn)].size]) if apas else np.array([0.0])
     if vmin is None:
         vmin = float(allvals.min())
     if vmax is None:
@@ -761,7 +771,8 @@ def main():
     p.add_argument('--peak', nargs='?', type=float, const=50.0, default=None,
                    metavar='CM',
                    help='with --tiled, crop to a CM x CM box (default 50) around '
-                        'the highest-charge pixel; omit to show the whole detector')
+                        'the highest-charge pixel, and draw only the y-row that '
+                        'pixel falls in; omit to show the whole detector')
     p.add_argument('--apas', type=str, default=None,
                    help='comma-separated APA indices for --panels '
                         '(default: APAs with signal)')
@@ -868,7 +879,7 @@ def main():
             only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
             logscale=args.log, caption=caption, truth_vertices=tverts,
             apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
-            suptitle="collection-plane real-space event  ({})".format(args.file))
+            suptitle="collection-plane real-space event")
         print("drew tiled real-space event ({} grid)".format(args.grid))
     elif args.panels:
         apas = None
@@ -883,7 +894,7 @@ def main():
             vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
             only_active=not args.all_apas, pixelsize=args.pixelsize,
             reduce=args.rebin, real=args.real, grid=args.grid, logscale=args.log,
-            suptitle="wire signals by APA / view  ({})".format(args.file))
+            suptitle="wire signals by APA / view")
         print("drew {} APA rows x {} views".format(len(axes), len(views)))
     else:
         if args.view:
