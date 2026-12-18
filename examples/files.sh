@@ -1,0 +1,2 @@
+export PDHDTAG=hd-protodune-det-reco:np04hd_raw_run028006_0099_dataflow5_datawriter_0_20240712T201554_20261120T231703_offline.root
+export PDHDLOC=root://fndcadoor.fnal.gov:1094/pnfs/fnal.gov/usr/dune/persistent/staging/hd-protodune-det-reco/0e/af/np04hd_raw_run028006_0099_dataflow5_datawriter_0_20240712T201554_20261120T231703_offline.root 
