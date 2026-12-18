@@ -1,5 +1,5 @@
 #!/bin/bash
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-17 at 00:07 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
 path=$1
 num=$2
 if [ -z "$num" ]; then
@@ -20,20 +20,21 @@ localname=$(basename "$path")
 # loop (or: for event in $(seq 0 "$num")).
 for ((event = 0; event < num; event++)); do
   echo "Processing event $event"
-    gunzip -c ${path}_event_${event}.npy.gz > ${localname}_event_${event}_tmp.npy
-    cp ${path}_truth_${event}.h5 ${localname}_truth_${event}_tmp.h5
-    # --- optional truth-table flags: append them after <num> and they flow in
-    #     here via $extra (see the Usage block above) -------------------------
-    #   --show_int    ALSO show the INTERMEDIATE STATES in the truth table, in
-    #                 parentheses -- the resonances (rho, Delta, Sigma*, N*...)
-    #                 and FSI-absorbed hadrons that stay inside the nucleus.
-    #   --show_genie  with --show_int, also add the bare partons (quarks,
-    #                 diquarks, strings) and GENIE pseudo-particles.
-    # Default (no extra flag): only the initial state (beam nu + target) and the
-    # Geant4-tracked final state are listed.
-    python draw_wires.py -f ${localname}_event_${event}_tmp.npy  --views=U,V,X --panels --pixelsize=1 --log -o ${outdir}/${localname}_${event}_views.png --all-apas --vmax 500 --dpi 300  ${extra}
-    rm ${localname}_event_${event}_tmp.npy
-    rm ${localname}_truth_${event}_tmp.h5
+    # draw_wires.py reads the event directly, gz and all, and the panels view
+    # now prints run/event (from the combined file's info/info, else a parallel
+    # or legacy truth h5, else the file name). Prefer the newer combined
+    # _event_N.h5.gz; fall back to the legacy .npy.gz + its parallel _truth_N.h5.
+    truthflag=""
+    if [ -f ${path}_event_${event}.h5.gz ]; then
+        src=${path}_event_${event}.h5.gz
+    elif [ -f ${path}_event_${event}.npy.gz ]; then
+        src=${path}_event_${event}.npy.gz
+        [ -f ${path}_truth_${event}.h5 ] && truthflag="--truth=${path}_truth_${event}.h5"
+    else
+        echo "  no _event_${event}.h5.gz or .npy.gz under ${path} -- skipping"
+        continue
+    fi
+    python draw_wires.py -f "${src}" ${truthflag} --views=U,V,X --panels --pixelsize=1 --log -o ${outdir}/${localname}_${event}_views.png --all-apas --vmax 500 --dpi 300  ${extra}
 done
 
 # example is

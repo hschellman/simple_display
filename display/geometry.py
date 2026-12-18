@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-15 at 20:02 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 04:01 UTC
 """
 
 WARNING - 12-16-26 changed the z gap to 0 cm as it makes the interaction vertex line up with hits
@@ -143,12 +143,12 @@ APA_GAP_Z_CM = 0          # plots show offset and look more reasonable with this
 
 APA_GAP_Y_CM = 3.4                # vertical gap between stacked APAs along y (TDR 0.034 m)
 OFFSET_BETWEEN_APA_CM = APA_GAP_Z_CM   # deprecated alias -> APA_GAP_Z_CM
-# Drift (x): the TDR actual max drift distance is 3.5 m; the anode/APA plane sits
-# at x~0 and charge drifts to the cathode, so in this code's |x| = drift +
-# APA_WIDTH_CM/2 convention the cathode is at X_CATHODE_CM. Same drift cell for
-# every grid. (No authoritative source has this as one number; 3.5 m is TDR.)
-DRIFT_LENGTH_CM = 350.0           # TDR actual max drift distance (3.5 m)
-X_CATHODE_CM = DRIFT_LENGTH_CM + APA_WIDTH_CM / 2.0   # 352.35 cm; |x| at cathode
+# Drift (x): max drift distance; the anode/APA plane sits at x~0 and charge drifts
+# to the cathode, so in this code's |x| = drift + APA_WIDTH_CM/2 convention the
+# cathode is at X_CATHODE_CM. Shared by EVERY geometry (FD grids and PDHD), so the
+# PDHD anode walls track it too. (TDR nominal is 3.5 m; set to 3.6 m here.)
+DRIFT_LENGTH_CM = 360.0           # max drift distance (3.6 m)
+X_CATHODE_CM = DRIFT_LENGTH_CM + APA_WIDTH_CM / 2.0   # 362.35 cm; |x| at cathode
 #
 # x is SIGNED: it spans both drift volumes (cathodes at +-x, APA plane at x~0).
 # calculate_position() sets |x| = time * TIME_TICK_CM + APA_WIDTH_CM/2 (drift
@@ -345,6 +345,107 @@ def apa_grid_lines(grid_or_path=DEFAULT_GRID):
                 grid_or_path if grid_or_path in GRIDS
                 else grid_from_filename(grid_or_path), GRIDS[DEFAULT_GRID])["x"],
             "anode_x": 0.0}
+
+
+# ============================================================================
+# ProtoDUNE-HD (NP04) geometry -- CERN APA beam test (run 028006 etc.)
+# ============================================================================
+# The SAME APA hardware as the FD is reused here (CHANS_PER_APA, APA_VIEWS,
+# WIRE_PITCH_COLLECTION_CM, TIME_TICK_CM, APA_ACTIVE_LENGTH_CM), but the four APAs
+# are arranged as the INVERSE of the FD: two anode walls at x = +-PDHD_WALL_X_CM
+# facing a SINGLE central cathode at x = 0 (the FD has a central anode at x~0 with
+# outer cathodes). Decode (shared with the FD):
+#     apa    = channel // 2560                      (0..3)
+#     z_slab = apa // 2  -> 0 upstream (edge z=0), 1 downstream (edge z=230 cm)
+#     wall   = apa % 2   -> 0 Beam-Right (-x), 1 Beam-Left (+x)
+# Collection z is anchored to the SLAB EDGE (not the APA active centre):
+#     z = z_slab*APA_ACTIVE_LENGTH_CM + ((det_chan-1600) % 480) * pitch
+# Drift x uses the SAME per-face sign split as the FD (boundary X_CH_MID=2080),
+# offset onto the wall instead of the x=0 anode:
+#     x = x_wall + sign*(time*TIME_TICK_CM) ,  sign = +1 if det_chan>=2080 else -1
+# So on a -x wall the +face (2080..) is cathode-facing (real) and the -face the
+# wall-facing ghost (|x|>360); on a +x wall it is reversed. The view is clipped to
+# +-PDHD_X_VIEW_CM (walls +-360 + margin), dropping the wall-facing ghosts; the
+# charge is still drawn, so raise PDHD_X_VIEW_CM (e.g. 2*DRIFT_LENGTH_CM = 720) to
+# see both faces for a mapping check. See docs/PDHD-geometry.md (author's mapping).
+PDHD_N_APA = 4
+PDHD_WALL_X_CM = DRIFT_LENGTH_CM        # |x| of each anode wall (= drift); cathode at x=0
+PDHD_X_VIEW_CM = PDHD_WALL_X_CM + 40.0  # view half-width: walls +-360 + 40 cm margin
+
+
+def resolve_geom_kind(geom=None, path=None):
+    """Detector-geometry selector. Explicit `geom` wins ('fd'/'pdhd' + aliases);
+    else an AxBxC grid token in `path` means 'fd'; else default 'fd'. Channel
+    count is deliberately NOT used -- FD 1x2x2 and PDHD both have 4 APAs."""
+    if geom:
+        g = str(geom).strip().lower()
+        if g in ("pdhd", "np04", "np04hd", "protodune-hd", "protodune_hd"):
+            return "pdhd"
+        return "fd"            # 'fd', 'hd', a grid token, anything else -> FD
+    return "fd"
+
+
+def pdhd_apa_place(apa):
+    """PDHD apa (0..3) -> (z_slab, wall, z_edge_cm, x_wall_cm).  EXACT."""
+    a = int(apa)
+    z_slab, wall = a // 2, a % 2
+    z_edge = z_slab * APA_ACTIVE_LENGTH_CM
+    x_wall = -PDHD_WALL_X_CM if wall == 0 else PDHD_WALL_X_CM
+    return z_slab, wall, z_edge, x_wall
+
+
+def tiled_placement(kind, grid, apa):
+    """Per-APA placement for the collection 'tiled' real-space view, unified for
+    both geometries so draw_tiled can run one drawing loop. Returns a dict:
+        panel   : which stacked strip this APA draws in (FD: y-row; PDHD: 0)
+        z0      : APA low-z ACTIVE edge (cm)
+        zc      : APA z centre (cm)
+        x_anode : x of the readout plane the drift fans out from (FD: 0; PDHD +-wall)
+    Faces are the shared [( -1600..2080 -> sign -1 ),( 2080..2560 -> sign +1 )]:
+    a face's charge is drawn from x_anode in the sign*drift direction."""
+    half = APA_ACTIVE_LENGTH_CM / 2.0
+    if kind == "pdhd":
+        _, _, z_edge, x_wall = pdhd_apa_place(apa)
+        return {"panel": 0, "z0": z_edge, "zc": z_edge + half, "x_anode": x_wall}
+    zc, _ = apa_centers(grid)
+    col, row = apa_rowcol(apa)
+    return {"panel": row, "z0": zc[col] - half, "zc": zc[col], "x_anode": 0.0}
+
+
+def tiled_frame(kind, grid, n_apa):
+    """Panel/line/view metadata for the collection 'tiled' view (both geometries).
+        panel_order  : panel keys top->bottom
+        panel_center : {panel: y-centre cm} (for the FD row label; 0 for PDHD)
+        panel_label  : f(panel, centre) -> y-axis label
+        hlines       : [(x_cm, role)] horizontal reference lines (role in
+                       {'cathode','anode','wall'}) drawn in every panel
+        x_view,z_view: default (lo,hi) view limits (cm)
+        single_panel : True if --peak should NOT restrict to one panel (PDHD)
+    """
+    if kind == "pdhd":
+        n_slab = (n_apa + 1) // 2
+        return {
+            "panel_order": [0],
+            "panel_center": {0: 0.0},
+            "panel_label": lambda p, c: "drift x (cm)",
+            "hlines": [(0.0, "cathode"),
+                       (-PDHD_WALL_X_CM, "wall"), (PDHD_WALL_X_CM, "wall")],
+            "x_view": (-PDHD_X_VIEW_CM, PDHD_X_VIEW_CM),
+            "z_view": (0.0, n_slab * APA_ACTIVE_LENGTH_CM),
+            "single_panel": True,
+        }
+    zc, yc = apa_centers(grid)
+    n_yrow = len(yc)
+    return {
+        "panel_order": list(range(n_yrow - 1, -1, -1)),
+        "panel_center": {r: yc[r] for r in range(n_yrow)},
+        "panel_label": lambda p, c: "y-row {} ({:+.0f} cm)\ndrift x (cm)".format(p, c),
+        "hlines": [(0.0, "anode"),
+                   (-X_CATHODE_CM, "cathode"), (X_CATHODE_CM, "cathode")],
+        "x_view": (-X_CATHODE_CM, X_CATHODE_CM),
+        "z_view": (0.0, (zc[-1] + APA_ACTIVE_LENGTH_CM / 2.0) if len(zc) else 0.0),
+        "single_panel": False,
+    }
 
 
 def calibrate_apa_placement(ntuple_path, tree="tps"):

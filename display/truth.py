@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-17 at 00:01 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
 """
 Generator-level truth for the .npy event images.
 
@@ -36,9 +36,6 @@ for a right-side truth table on the display. Positions are the true vertex in
 the same frame as geometry.py (x = drift, y = vertical, z = beam). No ROOT /
 geometry dependency -- just h5py + numpy.
 """
-
-import os
-import re
 
 import numpy as np
 
@@ -222,60 +219,6 @@ def pdg_tex(code):
     return pdg_name(code)
 
 
-def run_event_from_h5(h5_path):
-    """Read run/subrun/event from a truth h5's `generator/info` dataset, the
-    authoritative source when present.
-
-    info is a 4-vector [run, subrun, event, unix_time]; the event is the real
-    (1-based) art event number, not the dump's file index. Returns
-    {'run','subrun','event','time'} (time omitted if absent), or None if the
-    file has no `generator/info` (older dumps) or can't be read."""
-    import h5py
-    try:
-        with h5py.File(h5_path, "r") as f:
-            if "generator/info" not in f:
-                return None
-            info = np.asarray(f["generator/info"], dtype=float).ravel()
-    except (OSError, KeyError, TypeError):
-        return None
-    if info.size < 3:
-        return None
-    d = {"run": int(info[0]), "subrun": int(info[1]), "event": int(info[2])}
-    if info.size >= 4:
-        d["time"] = float(info[3])
-    return d
-
-
-def run_event_for(path):
-    """Best-effort (run, subrun, event) read off a dump file name -- the
-    fallback for older files whose h5 has no `generator/info` (see
-    run_event_from_h5, which should be tried first).
-
-    The file name is parsed as:
-      - event  : the trailing _event_N (or eventN) index -- the dump's event
-                 index within the file set.
-      - run/subrun : in the official production names, the two integers right
-                 after the detector-grid token (..._1x2x6_<run>_<subrun>_...).
-                 The simple single-particle names have none -> left as None.
-    Returns {'run':.., 'subrun':.., 'event':..} (None for any missing field),
-    or None if nothing parseable."""
-    base = os.path.basename(str(path))
-    ev = None
-    # the dump index N appears as _event_N in the .npy name and _truth_N in the
-    # parallel .h5 name -- accept either so run/event resolves from whichever
-    # path is passed in.
-    m = re.search(r"(?:event|truth)_?(\d+)", base)
-    if m:
-        ev = int(m.group(1))
-    run = subrun = None
-    m = re.search(r"\d+x\d+x\d+_(\d+)_(\d+)", base)
-    if m:
-        run, subrun = int(m.group(1)), int(m.group(2))
-    if ev is None and run is None:
-        return None
-    return {"run": run, "subrun": subrun, "event": ev}
-
-
 def vertex_of(parts):
     """Interaction vertex (x, y, z) in cm -- the shared primary position (all
     generator particles sit at the vertex). None if no particles."""
@@ -342,16 +285,6 @@ def is_stable(part):
     return is_nucleus(c) or c in _STABLE
 
 
-def truth_path_for(npy_path):
-    """eventX.npy -> its parallel truthX.h5 in the same dir, or None if absent."""
-    d, base = os.path.split(str(npy_path))
-    m = re.search(r"event(\d+)\.npy$", base)
-    if not m:
-        return None
-    cand = os.path.join(d, "truth{}.h5".format(m.group(1)))
-    return cand if os.path.exists(cand) else None
-
-
 def _momkey(vec):
     """Hashable momentum key (px, py, pz rounded to 0.1 MeV, in GeV) used to
     match a generator particle to a Geant4 primary track by its 3-momentum."""
@@ -359,25 +292,25 @@ def _momkey(vec):
     return (round(float(v[0]), 4), round(float(v[1]), 4), round(float(v[2]), 4))
 
 
-def load_g4_primaries(h5_path):
+def g4_primaries(larg):
     """Multiset (collections.Counter) of (pdg, _momkey) over the Geant4 PRIMARY
     tracks -- `largeant` tracks with mother == 0. These are the particles handed
     to the detector sim, i.e. GENIE's post-FSI final state that leaves the
     nucleus. The momentum is each track's first trajectory point (its production
-    momentum), indexed via the CSR `offsets`. Returns None if the file has no
-    usable `largeant` group (older dumps) so callers can fall back to is_stable."""
-    import h5py
+    momentum), indexed via the CSR `offsets`.
+
+    `larg` is the raw largeant dict from readh5.Event.largeant() (PDGs, momenta,
+    mothers, offsets), or None. Returns None if there is no largeant (older dumps
+    / raw data) so callers fall back to the PDG-only is_stable() convention."""
     from collections import Counter
+    if not larg:
+        return None
     try:
-        with h5py.File(h5_path, "r") as f:
-            if "largeant" not in f:
-                return None
-            L = f["largeant"]
-            moth = np.asarray(L["mothers"])
-            lpdg = np.asarray(L["PDGs"])
-            off = np.asarray(L["offsets"])
-            lmom = np.asarray(L["momenta"], dtype=float)
-    except (OSError, KeyError, TypeError, IndexError):
+        moth = np.asarray(larg["mothers"])
+        lpdg = np.asarray(larg["PDGs"])
+        off = np.asarray(larg["offsets"])
+        lmom = np.asarray(larg["momenta"], dtype=float)
+    except (KeyError, TypeError, IndexError):
         return None
     keys = []
     for i in np.where(moth == 0)[0]:
@@ -441,37 +374,29 @@ def _classify(parts, g4_primaries):
     return parts
 
 
-def load_truth(h5_path):
-    """Read the generator group -> list of per-particle dicts.
+def load_truth(ev):
+    """Interpret an event's generator group -> list of per-particle dicts.
+
+    `ev` is a readh5.Event; this reads ev.generator() (raw arrays) and
+    ev.largeant() (for the Geant4 role tagging) -- it opens no files itself.
 
     Each dict: pdg, name, mom (px,py,pz GeV), p (|p| GeV), E (total GeV),
     m (rest mass GeV), T (kinetic energy E-m, GeV), pos (x,y,z cm), t, process,
     trackid, origin, stable (PDG-only flag), and -- from _classify against the
     Geant4 history -- final, initial, role ('initial'|'final'|'intermediate').
-    """
-    import h5py
-    with h5py.File(h5_path, "r") as f:
-        g = f["generator"]
-        try:
-            pdg = np.asarray(g["PDGs"])
-            mom = np.asarray(g["momenta"], dtype=float)       # (n,4)
-            pos = np.asarray(g["positions"], dtype=float)     # (n,4)
-            proc = [p.decode() if isinstance(p, (bytes, bytearray)) else str(p)
-                    for p in np.asarray(g["processes"])]
-            trk = np.asarray(g["trackids"])
-            # origins is event-level (length 1) in multi-particle files but was
-            # per-particle in the single-gun ones; ravel and index safely so both
-            # work (don't assume len(origins) == len(pdg)).
-            org = np.asarray(g["origins"]).ravel() if "origins" in g else np.array([])
-        except:
-            print(" No truth info")
-            return []
-    
+    Returns [] when the event has no generator group (raw data, older dumps)."""
+    g = ev.generator()
+    if not g:
+        return []
+    pdg, mom, pos = g["pdg"], g["momenta"], g["positions"]
+    proc, trk, org = g["processes"], g["trackids"], g["origins"]
     parts = []
     for i in range(len(pdg)):
         if len(org) == 0:
             origin = None
         else:
+            # origins is event-level (length 1) in multi-particle files but was
+            # per-particle in the single-gun ones; index safely so both work.
             origin = int(org[i]) if i < len(org) else int(org[0])
         p = float(np.linalg.norm(mom[i, :3]))
         E = float(mom[i, 3])
@@ -484,7 +409,7 @@ def load_truth(h5_path):
             origin=origin)
         d["stable"] = is_stable(d)   # PDG-only fallback flag (see _STABLE)
         parts.append(d)
-    _classify(parts, load_g4_primaries(h5_path))
+    _classify(parts, g4_primaries(ev.largeant()))
     return parts
 
 
@@ -499,19 +424,11 @@ def describe(parts, tex=False):
     return "        |        ".join(bits)
 
 
-def caption_for_npy(npy_path, truth_path=None):
-    """Truth caption for an eventX.npy: load its truthX.h5 (or an explicit
-    truth_path) and format it. Returns None if no truth file is found."""
-    tp = truth_path or truth_path_for(npy_path)
-    if not tp or not os.path.exists(tp):
-        return None
-    return describe(load_truth(tp))
-
-
 if __name__ == "__main__":
     import sys
+    import readh5
     for a in sys.argv[1:]:
-        tp = a if a.endswith(".h5") else truth_path_for(a)
-        print(a, "->", tp)
-        if tp:
-            print("   ", describe(load_truth(tp)))
+        ev = readh5.Event(a)
+        print(a, "-> run/event", ev.run_event)
+        print("   ", describe(load_truth(ev)))
+        ev.close()

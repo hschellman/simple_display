@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-17 at 03:13 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -22,7 +22,6 @@ this sample's convention.
 """
 
 import argparse
-import os
 import sys
 import numpy as np
 import matplotlib as mpl
@@ -89,7 +88,18 @@ except ImportError as _e:
         "X": (1600, 2560),  # collection (labeled 'X', not 'Z', in this data)
     }
 
-# truth.py reads a truthX.h5 (generator PDG/momentum/vertex); optional
+# readh5.py is the event reader: the Event container opens the .npy/.h5(.gz) and
+# serves the wire array, run/event, and reco tracks (present in data as well as
+# MC). truth.py interprets the MC generator/largeant groups the Event hands it.
+try:
+    import readh5
+    _HAVE_READH5 = True
+except ImportError as _e:
+    _warn_import("readh5", _e)
+    readh5 = None
+    _HAVE_READH5 = False
+
+# truth.py turns the generator group into particle dicts / the table; optional
 try:
     import truth as truthmod
     _HAVE_TRUTH = True
@@ -125,6 +135,28 @@ def _pixel_tag(pixelsize, reduce):
     if pixelsize and pixelsize > 1:
         return "  [{0}x{0} {1}]".format(pixelsize, reduce)
     return ""
+
+
+def _label_vmax_tick(cb, vmax, logscale):
+    """On a LOG colorbar, add a labelled tick at vmax when vmax is not a power of
+    10. The auto log ticks only mark decades (10^0, 10^1, ...), so a scale top like
+    40 or 500 is otherwise unnumbered; this puts the actual maximum on the bar.
+    Keeps the existing decade ticks below vmax. No-op for linear scales or when
+    vmax is already a power of 10."""
+    if not logscale or not vmax or vmax <= 0:
+        return
+    lg = np.log10(vmax)
+    if abs(lg - round(lg)) < 1e-6:
+        return                                   # already a power of 10 -> labelled
+    # decade ticks strictly inside the colorbar's own [vmin, vmax] range (using a
+    # tick below vmin would stretch the bar into blank/unmapped space), then vmax.
+    lo = float(cb.norm.vmin) if (cb.norm.vmin and cb.norm.vmin > 0) else 1.0
+    k0, k1 = int(np.ceil(np.log10(lo))), int(np.floor(np.log10(vmax)))
+    ks = [k for k in range(k0, k1 + 1) if 10.0 ** k < vmax]
+    ticks = [10.0 ** k for k in ks] + [float(vmax)]
+    labels = [r"$10^{%d}$" % k for k in ks] + ["%g" % vmax]   # 40.0->'40', 7.5->'7.5'
+    cb.set_ticks(ticks)
+    cb.set_ticklabels(labels)
 
 
 def rebin2d(a, n, func=np.sum):
@@ -233,7 +265,7 @@ def draw_apa_panels(data, apas=None, views=("U", "V", "X"),
                     t0=0, t1=None, vmin=-2.5, vmax=10.0, cmap='jet',
                     chans_per_apa=CHANS_PER_APA, only_active=True,
                     suptitle=None, pixelsize=1, reduce='sum', real=False,
-                    grid="1x2x6", logscale=False):
+                    grid="1x2x6", logscale=False, run_event=None):
     """Draw the wire array as a grid of panels: one row per APA, one column
     per view (U/V/X).
 
@@ -364,9 +396,50 @@ def draw_apa_panels(data, apas=None, views=("U", "V", "X"),
     cb.set_label("Charge/tick/channel (ke)")
 
     suptitle = (suptitle or "") + _pixel_tag(pixelsize, reduce)
+    re_label = _run_event_label(run_event)
+    if re_label:
+        # second title line so the run/event rides along with the panels grid
+        suptitle = (suptitle.rstrip() + "\n" + re_label) if suptitle.strip() \
+            else re_label
     if suptitle.strip():
         fig.suptitle(suptitle)
     return fig, axes
+
+
+def _run_event_label(run_event):
+    """One-line 'run R  evt E' from a run_event dict (either half dropped if
+    absent), or '' if there is nothing to show."""
+    if not run_event:
+        return ""
+    bits = []
+    if run_event.get("run") is not None:
+        bits.append("run {}".format(run_event["run"]))
+    if run_event.get("event") is not None:
+        bits.append("evt {}".format(run_event["event"]))
+    return "  ".join(bits)
+
+
+def _overlay_tracks(tracks, ax_for):
+    """Overlay reco tracks as thin white polylines, returning the number drawn.
+
+    tracks is a list of (M,3) (x,y,z cm) point arrays (readh5.Event.tracks).
+    ax_for(mean_y) picks the Axes a track is drawn on -- for the multi-strip FD
+    view this is the strip nearest the track's mean y; for a single-panel view
+    it just returns that panel; None skips the track. The collection view is
+    (beam z, drift x), so a track is plotted as (z, x) = (col2, col0). A high
+    zorder keeps the line above the hit image (call this AFTER drawing hits)."""
+    n = 0
+    for seg in (tracks or []):
+        seg = np.asarray(seg, dtype=float)
+        if seg.ndim != 2 or seg.shape[0] < 2 or seg.shape[1] < 3:
+            continue
+        ax = ax_for(float(np.mean(seg[:, 1])))
+        if ax is None:
+            continue
+        ax.plot(seg[:, 2], seg[:, 0], color="white", lw=0.5, alpha=0.9,
+                solid_capstyle="round", zorder=11)
+        n += 1
+    return n
 
 
 def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
@@ -457,11 +530,159 @@ def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
                  ha="right", **tkw)
 
 
+def _draw_tiled_pdhd(data, t0=0, t1=None, vmin=-2.5, vmax=10.0, cmap='jet',
+                     pixelsize=1, reduce='sum', only_active=True, apas=None,
+                     suptitle=None, peak_cm=None, logscale=False,
+                     apa_labels=True, run_event=None, tracks=None):
+    """ProtoDUNE-HD (NP04) collection-plane real-space view.
+
+    ONE panel: beam z (0..460 cm) on the horizontal, drift x on the vertical with
+    the central CATHODE at x=0 and the two anode walls at x=+-360 cm. Each of the 4
+    APAs draws its two collection faces fanning out from its wall: one toward the
+    cathode (real) and one away, into the wall (ghost, |x|>360). The default +-720
+    cm view shows both faces (for checking the mapping); crop later to +-400 to drop
+    the ghosts. Collection (X) only, like the FD draw_tiled. Returns (fig, ax).
+    Geometry (placement, walls, view limits) comes from geometry.py so this stays a
+    pure drawing routine; it reuses draw_tiled's rebin / colour / peak machinery."""
+    if isinstance(data, str):
+        data = np.load(data, mmap_mode='r')
+    nchan, nticks = data.shape
+    t1 = nticks if t1 is None else t1
+    n_apa = nchan // CHANS_PER_APA
+    pitch, tick_cm = geom.WIRE_PITCH_COLLECTION_CM, geom.TIME_TICK_CM
+    half = geom.APA_ACTIVE_LENGTH_CM / 2.0
+    frame = geom.tiled_frame("pdhd", None, n_apa)
+
+    def coll_active(ap):
+        base = ap * CHANS_PER_APA
+        return bool(np.count_nonzero(
+            np.asarray(data[base + 1600:base + CHANS_PER_APA])))
+
+    if apas is not None:
+        apas = list(apas)
+    elif only_active:
+        apas = [ap for ap in range(n_apa) if coll_active(ap)]
+        if not apas:
+            raise ValueError("no APAs with collection signal to draw")
+    else:
+        apas = list(range(n_apa))
+
+    # face A = det_chan 1600..2079 (sign -1), face B = 2080..2559 (sign +1):
+    # x = x_wall + sign * drift  (the SAME per-face split the FD uses, X_CH_MID=2080)
+    faces = [("A", 1600, 2080, -1), ("B", 2080, 2560, +1)]
+
+    # rebin each face block; track the peak pixel's real (z, x) for --peak
+    blocks = {}
+    peak = {"val": -np.inf, "z": None, "x": None}
+    for ap in apas:
+        base = ap * CHANS_PER_APA
+        pl = geom.tiled_placement("pdhd", None, ap)
+        for fname, lo, hi, sgn in faces:
+            sub = rebin2d(np.asarray(data[base + lo:base + hi, t0:t1]),
+                          pixelsize, REDUCERS[reduce])
+            blocks[(ap, fname)] = sub
+            if sub.size:
+                iw, it = np.unravel_index(int(np.argmax(sub)), sub.shape)
+                v = float(sub[iw, it])
+                if v > peak["val"]:
+                    peak.update(
+                        val=v,
+                        z=pl["z0"] + (iw + 0.5) * pixelsize * pitch,
+                        x=pl["x_anode"] + sgn * (it + 0.5) * pixelsize * tick_cm)
+
+    allvals = np.concatenate(
+        [blocks[(ap, fn)].ravel() for ap in apas for fn, *_ in faces
+         if blocks[(ap, fn)].size]) if apas else np.array([0.0])
+    if vmin is None:
+        vmin = float(allvals.min())
+    if vmax is None:
+        vmax = float(allvals.max())
+
+    if logscale:
+        norm, draw_cmap, _ = _log_norm_cmap(cmap, vmin, vmax)
+        imkw = dict(norm=norm, cmap=draw_cmap, interpolation="nearest", rasterized=True)
+    else:
+        imkw = dict(vmin=vmin, vmax=vmax, cmap=cmap, interpolation="nearest", rasterized=True)
+
+    fig, ax = plt.subplots(1, 1, figsize=(7.5, 11.0))
+    for ap in apas:
+        pl = geom.tiled_placement("pdhd", None, ap)
+        z0, xw = pl["z0"], pl["x_anode"]
+        for fname, lo, hi, sgn in faces:
+            sub = blocks[(ap, fname)]
+            if sub.size == 0:
+                continue
+            nw, nt = sub.shape
+            zhi = z0 + nw * pixelsize * pitch
+            dmax = nt * pixelsize * tick_cm
+            img = sub.transpose()                 # rows=ticks, cols=wires
+            if sgn > 0:                           # drift toward +x from the wall
+                ax.imshow(img, extent=[z0, zhi, xw, xw + dmax],
+                          origin="lower", **imkw)
+            else:                                 # drift toward -x from the wall
+                ax.imshow(img, extent=[z0, zhi, xw - dmax, xw],
+                          origin="upper", **imkw)
+        # APA z-slab active edges as light vertical guides + an APA number label
+        ax.axvline(pl["zc"] - half, color="0.35", lw=0.7, ls="-", alpha=0.6)
+        ax.axvline(pl["zc"] + half, color="0.35", lw=0.7, ls="-", alpha=0.6)
+        if apa_labels:
+            ax.text(pl["zc"], xw, "APA {}".format(ap), ha="center", va="center",
+                    fontsize=8, color="0.9",
+                    bbox=dict(boxstyle="round,pad=0.15", fc="0.15", ec="none",
+                              alpha=0.5))
+
+    # reference lines: central cathode (x=0, solid) and anode walls (+-360, dashed)
+    for xval, role in frame["hlines"]:
+        if role == "cathode":
+            ax.axhline(xval, color="0.75", lw=1.0, ls="-", alpha=0.8)
+        else:
+            ax.axhline(xval, color="0.5", lw=0.8, ls="--", alpha=0.7)
+
+    # reco tracks as white polylines over the hits -- one panel, so every track
+    # goes on this ax (plotted (z, x) = (col2, col0)). Drawn last => overlay.
+    _overlay_tracks(tracks, lambda _ym: ax)
+
+    if peak_cm and peak["z"] is not None:
+        h = peak_cm / 2.0
+        ax.set_xlim(peak["z"] - h, peak["z"] + h)
+        ax.set_ylim(peak["x"] - h, peak["x"] + h)
+    else:
+        ax.set_xlim(*frame["z_view"])
+        ax.set_ylim(*frame["x_view"])
+    ax.set_aspect("equal", adjustable="box")
+    ax.set_xlabel("beam z (cm)")
+    ax.set_ylabel(frame["panel_label"](0, 0.0))
+
+    fig.subplots_adjust(left=0.12, right=0.84, top=0.93, bottom=0.07)
+    suptitle = (suptitle or "ProtoDUNE-HD collection-plane view") \
+        + _pixel_tag(pixelsize, reduce)
+    re_label = _run_event_label(run_event)
+    if re_label:
+        suptitle = suptitle.rstrip() + "\n" + re_label   # 2nd line, as in panels
+    fig.suptitle(suptitle)
+
+    # colorbar at the drawn axes' real right edge (equal aspect shrinks the box)
+    fig.canvas.draw()
+    box = ax.get_position()
+    cbx = min(box.x1 + 0.02, 0.9)
+    cax = fig.add_axes([cbx, box.y0, 0.016, box.height])
+    if logscale:
+        sm = mpl.cm.ScalarMappable(norm=norm, cmap=draw_cmap)
+    else:
+        sm = mpl.cm.ScalarMappable(
+            norm=mpl.colors.Normalize(vmin=vmin, vmax=vmax), cmap=cmap)
+    sm.set_array([])
+    cb = fig.colorbar(sm, cax=cax)
+    cb.set_label("Charge/tick/channel (ke)" + (" [log]" if logscale else ""))
+    _label_vmax_tick(cb, vmax, logscale)
+    return fig, ax
+
+
 def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
                cmap='jet', pixelsize=1, reduce='sum', only_active=True,
                apas=None, suptitle=None, caption=None, peak_cm=None,
                logscale=False, truth_vertices=None, apa_labels=True,
-               truth_parts=None, run_event=None):
+               truth_parts=None, run_event=None, geom_kind="fd", tracks=None):
     """Collection-plane real-space event display: spatial z (beam) on x, drift
     (time * TIME_TICK_CM) on y, with every APA tiled at its true z position.
 
@@ -483,7 +704,7 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
               given, a right-side table lists every particle's name and |p| (MeV)
               with a run/event + vertex header, and the bottom caption is dropped
               (the table carries the same info). None -> no table.
-    run_event : optional {'run','subrun','event'} dict (truth.run_event_for) shown
+    run_event : optional {'run','subrun','event'} dict (readh5.Event.run_event) shown
               in the table header. None -> that header line is omitted.
     peak_cm : if set, crop both axes to a peak_cm x peak_cm box centred on the
               highest-charge pixel (z, drift); None (default) shows the whole
@@ -491,10 +712,20 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     logscale : colour by log10 of the pixel value (LogNorm) with a positive
                floor, so faint structure shows; 0 / negative pixels are protected
                and read blue. Default False (linear).
+    geom_kind : 'fd' (default; central-anode DUNE HD far detector, --grid sets the
+              tiling) or 'pdhd' (ProtoDUNE-HD / NP04: two anode walls facing a
+              central cathode). PDHD is handled by _draw_tiled_pdhd below, which
+              shares this function's rebinning / colour / peak / crop machinery.
     Returns (fig, axes).
     """
     if not _HAVE_GEOM:
         raise RuntimeError("draw_tiled needs geometry.py (not importable)")
+    if geom_kind == "pdhd":
+        return _draw_tiled_pdhd(
+            data, t0=t0, t1=t1, vmin=vmin, vmax=vmax, cmap=cmap,
+            pixelsize=pixelsize, reduce=reduce, only_active=only_active,
+            apas=apas, suptitle=suptitle, peak_cm=peak_cm, logscale=logscale,
+            apa_labels=apa_labels, run_event=run_event, tracks=tracks)
     if isinstance(data, str):
         data = np.load(data, mmap_mode='r')
     nchan, nticks = data.shape
@@ -679,6 +910,14 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
             continue                     # vertex's y-row not among the shown rows
         ax.plot(vz, vx, marker="+", color="white", ms=1.75, mew=0.5, zorder=10)
 
+    # Reco tracks as white polylines OVER the hits (drawn last => overlay). This
+    # view is (beam z, drift x), so plot (pos_z, pos_x); route each track to the
+    # strip whose y-row centre is nearest the track's mean y. Points are already
+    # trajectory-ordered, so a plain line through them traces the track (it may
+    # cross the anode y=0 or a cathode -- that is real, not a glitch).
+    _overlay_tracks(tracks, lambda ym: row_ax.get(
+        int(np.argmin([abs(ym - yc) for yc in y_centers]))))
+
     # caption is suppressed when the right-side table is shown (it carries the
     # same info and more); keep the deeper bottom margin only for a caption.
     show_caption = bool(caption) and not has_table
@@ -707,6 +946,7 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     sm.set_array([])
     cb = fig.colorbar(sm, cax=cax)
     cb.set_label("Charge/tick/channel (ke)" + (" [log]" if logscale else ""))
+    _label_vmax_tick(cb, vmax, logscale)
 
     # right-side truth table (run/event, vertex, particle list + momenta),
     # tucked just right of the colorbar (+ its label) so it tracks the plot/bar
@@ -743,7 +983,9 @@ def _active_channel_range(data):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
-    p.add_argument('-f', '--file', default='dump_wires.npy', help='input .npy')
+    p.add_argument('-f', '--file', default='dump_wires.npy',
+                   help='input event: a .npy / .npy.gz wire array, or a '
+                        'combined .h5 / .h5.gz (wires/wires + truth)')
     p.add_argument('-c0', type=int, default=0, help='first channel')
     p.add_argument('-c1', type=int, default=None, help='last channel (exclusive)')
     p.add_argument('-t0', type=int, default=0, help='first tick')
@@ -795,6 +1037,13 @@ def main():
                    choices=(list(geom.GRIDS) if _HAVE_GEOM else ['1x2x6', '1x2x2']),
                    help='detector grid (default 1x2x6); not in the .npy name, so '
                         'set it for --real APA positions. #APAs comes from the data')
+    p.add_argument('--geom', default=None,
+                   choices=['fd', 'pdhd'],
+                   help="detector geometry for --tiled: 'fd' (default, DUNE HD "
+                        "far detector: central anode, outer cathodes, --grid sets "
+                        "the APA tiling) or 'pdhd' (ProtoDUNE-HD / NP04: two anode "
+                        "walls at x=+-360 cm facing a central cathode at x=0, 4 "
+                        "APAs). Not in the .npy name, so pass it for PDHD data")
     p.add_argument('--pixelsize', '-p', type=int, default=1,
                    help='combine NxN (channel x tick) pixels into one '
                         '(default 1 = no rebinning)')
@@ -823,6 +1072,10 @@ def main():
     p.add_argument('--no-apa-labels', dest='apa_labels', action='store_false',
                    help='with --tiled, hide the "APA N" number labels '
                         '(shown by default)')
+    p.add_argument('--tracks', choices=['on', 'off'], default='on',
+                   help='with --tiled, overlay reco tracks (reco/tracks) as '
+                        'white lines through each track\'s points, drawn over '
+                        'the hits (default on; reco is present in data and MC)')
     p.add_argument('-o', '--out', default=None, help='save image to this path')
     p.add_argument('--dpi', type=int, default=150,
                    help='output resolution for raster formats (default 150); '
@@ -834,20 +1087,29 @@ def main():
     if args.autoscale:
         args.vmax = None  # autoscale the maximum to the data
 
-    data = np.load(args.file, mmap_mode='r')
+    # One container reads the event (wires + run/event + MC truth + reco tracks);
+    # the rest of main() just asks it for what it needs. --truth, if given,
+    # points at a separate truth h5 for a bare .npy; a combined .h5 carries its own.
+    ev = readh5.Event(args.file, truth_path=args.truth)
+    data = ev.wires
     print("loaded {}  shape={}  dtype={}".format(args.file, data.shape, data.dtype))
+    rinfo = ev.run_event                       # info/info -> generator/info -> name
+    # Reco tracks (present in DATA and MC) to overlay, unless --tracks off.
+    trk_segs = ev.tracks() if args.tracks == "on" else None
+    if trk_segs:
+        print("reco: {} track(s) to overlay".format(len(trk_segs)))
 
     if args.tiled:
         apas = None
         if args.apas:
             apas = [int(x) for x in args.apas.split(',') if x != '']
-        # truth: explicit --truth wins; else the parallel truthX.h5 if it exists.
-        # No truth file -> no table, no caption, no vertex marker (silent skip).
-        caption, tverts, tparts, rinfo = None, None, None, None
+        # MC truth table/caption/vertex: only when the event has a generator
+        # group (load_truth returns [] for raw data, older dumps, or a .npy with
+        # no truth) -- then no table, no caption, no vertex marker (silent skip).
+        caption, tverts, tparts = None, None, None
         if _HAVE_TRUTH:
-            tpath = args.truth or truthmod.truth_path_for(args.file)
-            if tpath and os.path.exists(tpath):
-                allparts = truthmod.load_truth(tpath)           # all gen particles
+            allparts = truthmod.load_truth(ev)              # all gen particles ([] if none)
+            if allparts:
                 # Default: show the initial state (beam nu + target) and the
                 # final state Geant4 actually tracks out of the nucleus. The
                 # intermediate particles (resonances that decayed and FSI-
@@ -863,9 +1125,6 @@ def main():
                     return args.show_genie or not truthmod.is_unphysical(q)
                 tparts = [q for q in allparts if _keep(q)]
                 tverts = tparts[:1] if tparts else None         # one + at vertex
-                rinfo = (truthmod.run_event_from_h5(tpath)      # authoritative
-                         or truthmod.run_event_for(tpath)       # else from name
-                         or truthmod.run_event_for(args.file))
                 caption = truthmod.describe(                     # fallback (no table)
                     [q for q in tparts if q.get("role") == "final"], tex=True)
                 nfin = sum(1 for q in tparts if q.get("role") == "final")
@@ -875,16 +1134,27 @@ def main():
                           nfin, nini, truthmod.vertex_of(allparts),
                           len(allparts) - len(tparts)))
             elif args.truth:
-                print("truth: file not found:", args.truth)
-        fig, axes = draw_tiled(
-            data, grid=args.grid, t0=args.t0, t1=args.t1,
-            vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
-            pixelsize=args.pixelsize, reduce=args.rebin,
-            only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
-            logscale=args.log, caption=caption, truth_vertices=tverts,
-            apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
-            suptitle="collection-plane view")
-        print("drew tiled real-space event ({} grid)".format(args.grid))
+                print("truth: no generator group in", args.truth)
+        kind = geom.resolve_geom_kind(args.geom, args.file)
+        if kind == "pdhd":
+            fig, axes = draw_tiled(
+                data, geom_kind="pdhd", t0=args.t0, t1=args.t1,
+                vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+                pixelsize=args.pixelsize, reduce=args.rebin,
+                only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
+                logscale=args.log, apa_labels=args.apa_labels, run_event=rinfo,
+                tracks=trk_segs, suptitle="ProtoDUNE-HD collection-plane view")
+            print("drew tiled PDHD real-space event")
+        else:
+            fig, axes = draw_tiled(
+                data, grid=args.grid, t0=args.t0, t1=args.t1,
+                vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+                pixelsize=args.pixelsize, reduce=args.rebin,
+                only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
+                logscale=args.log, caption=caption, truth_vertices=tverts,
+                apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
+                tracks=trk_segs, suptitle="collection-plane view")
+            print("drew tiled real-space event ({} grid)".format(args.grid))
     elif args.panels:
         apas = None
         if args.apas:
@@ -898,7 +1168,7 @@ def main():
             vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
             only_active=not args.all_apas, pixelsize=args.pixelsize,
             reduce=args.rebin, real=args.real, grid=args.grid, logscale=args.log,
-            suptitle="wire signals by APA / view")
+            suptitle="wire signals by APA / view", run_event=rinfo)
         print("drew {} APA rows x {} views".format(len(axes), len(views)))
     else:
         if args.view:
