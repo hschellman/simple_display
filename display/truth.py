@@ -452,16 +452,21 @@ def load_truth(h5_path):
     import h5py
     with h5py.File(h5_path, "r") as f:
         g = f["generator"]
-        pdg = np.asarray(g["PDGs"])
-        mom = np.asarray(g["momenta"], dtype=float)       # (n,4)
-        pos = np.asarray(g["positions"], dtype=float)     # (n,4)
-        proc = [p.decode() if isinstance(p, (bytes, bytearray)) else str(p)
-                for p in np.asarray(g["processes"])]
-        trk = np.asarray(g["trackids"])
-        # origins is event-level (length 1) in multi-particle files but was
-        # per-particle in the single-gun ones; ravel and index safely so both
-        # work (don't assume len(origins) == len(pdg)).
-        org = np.asarray(g["origins"]).ravel() if "origins" in g else np.array([])
+        try:
+            pdg = np.asarray(g["PDGs"])
+            mom = np.asarray(g["momenta"], dtype=float)       # (n,4)
+            pos = np.asarray(g["positions"], dtype=float)     # (n,4)
+            proc = [p.decode() if isinstance(p, (bytes, bytearray)) else str(p)
+                    for p in np.asarray(g["processes"])]
+            trk = np.asarray(g["trackids"])
+            # origins is event-level (length 1) in multi-particle files but was
+            # per-particle in the single-gun ones; ravel and index safely so both
+            # work (don't assume len(origins) == len(pdg)).
+            org = np.asarray(g["origins"]).ravel() if "origins" in g else np.array([])
+        except:
+            print(" No truth info")
+            return []
+    
     parts = []
     for i in range(len(pdg)):
         if len(org) == 0:

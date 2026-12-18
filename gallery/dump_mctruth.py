@@ -28,7 +28,7 @@ if __name__ == '__main__':
     with h5.File(args.o, 'w') as f:
         aux = ev.eventAuxiliary()
         run, subrun, event, time = aux.run(), aux.subRun(), aux.event(), aux.time().value()/1e9
-        print (run,event,time)
+        #print (run,event,time)
         for tag in args.tags:
             tag_group = f.create_group(tag)
             mctruths = get_mctruth(InputTag(tag))
@@ -55,6 +55,6 @@ if __name__ == '__main__':
             tag_group.create_dataset('processes', data=processes)
             tag_group.create_dataset('trackids', data=trackids)
             tag_group.create_dataset('info', data=info)
-            print (f"info, {info}")
+            #print (f"info, {info}")
             
 
