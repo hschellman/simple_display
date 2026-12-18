@@ -1,0 +1,218 @@
+from utils import handle_header, provide_list
+from classes import trackv, showerv, trackv, wirev, mctruthv, mcpartv
+from ROOT import vector, string
+from ROOT.gallery import Event
+from ROOT.art import InputTag
+from argparse import ArgumentParser as ap
+import numpy as np
+import cppyy
+import h5py as h5
+
+def make(tag_group,name, data):
+        #A chunk can't be bigger than an empty dataset, and there's
+        #nothing to compress in one either
+        if len(data) == 0:
+            return tag_group.create_dataset(name, data=data)
+        chunk = (min(4096, len(data)),) + data.shape[1:]
+        return tag_group.create_dataset(name, data=data, chunks=chunk,
+                                        )
+
+if __name__ == '__main__':
+    parser = ap()
+    parser.add_argument('-i', type=str, required=True)
+    parser.add_argument('-e', type=int, default=0)
+    parser.add_argument('-o', type=str, default='dump_reco.h5')
+    parser.add_argument('--mc_tag', type=str, default='generator')
+    parser.add_argument('--wire_tag', type=str, default='wclsdatahd:gauss')
+    parser.add_argument('--track_tag', type=str, default='pandoraTrack')
+    parser.add_argument('--shower_tag', type=str, default='pandoraShower')
+    parser.add_argument('--config', type=str, default='fardet-hd-mc',
+                        help="[fardet-hd-mc],pd-hd-data")
+    
+
+    args = parser.parse_args()
+    if args.config == "fardet-hd-mc":
+        args.mc_tag = 'generator'
+        args.wire_tag = 'tpcrawdecoder:gauss'
+
+    if args.config == 'pdhd-data':
+        args.wire_tag = 'wclsdatahd:gauss'
+
+    handle_header()
+    provide_list(trackv, showerv)
+    provide_list(mctruthv)
+    provide_list(mcpartv)
+
+    ev = Event(vector(string)(1, args.i))
+    ev.goToEntry(args.e)
+    aux = ev.eventAuxiliary()
+    run, subrun, event, time = aux.run(), aux.subRun(), aux.event(), aux.time().value()/1e9
+    print(f"Dumping run {run}, subrun {subrun}, event {event}, time {time}")
+    
+    try:
+        get_showers = ev.getValidHandle[showerv]
+    except cppyy.gbl.std.exception:
+        print ("could not find showers")
+        get_showers = None
+
+    try:
+        get_wires = ev.getValidHandle[wirev]
+    except cppyy.gbl.std.exception:
+        print ("could not find wires")
+        get_wires = None
+    
+    try:    
+        get_tracks = ev.getValidHandle[trackv]
+    except cppyy.gbl.std.exception:
+        print ("could not find tracks")
+        get_tracks = None
+
+    try:
+        get_mctruth = ev.getValidHandle[mctruthv]
+    except cppyy.gbl.std.exception:
+        print ("could not find mctruths")
+        get_mctruth = None
+
+    try:
+        get_mcpart = ev.getValidHandle[mcpartv]
+    except cppyy.gbl.std.exception:
+        print ("could not find mcparts")
+        get_mcpart = None 
+
+    with h5.File(args.o, 'w') as f:
+        tag_group = f.create_group('info')
+        info = [run,subrun,event,time]
+        tag_group.create_dataset('info', data=info)
+
+            # first MC
+        try:   
+            for tag in [args.mc_tag]:        
+                tag_group = f.create_group(tag)
+                mctruths = get_mctruth(InputTag(tag))
+                mct = mctruths.product()[0]
+                tag_group.create_dataset('origins', data=[mct.Origin()])
+                tag_group.create_dataset('nparts', data=[mct.NParticles()])
+                pdgs = []
+                positions = []
+                momenta = []
+                processes = []
+                trackids = []
+                # info = [run, subrun, event, time]
+                for i in range(mct.NParticles()):
+                    part = mct.GetParticle(i)
+                    pdgs.append(part.PdgCode())
+                    positions.append([part.Position(0).X(), part.Position(0).Y(), part.Position(0).Z(), part.T()])
+                    momenta.append([part.Px(), part.Py(), part.Pz(), part.E()])
+                    processes.append(part.Process())
+                    trackids.append(part.TrackId())
+                tag_group.create_dataset('PDGs', data=pdgs)
+                tag_group.create_dataset('positions', data=positions)
+                tag_group.create_dataset('momenta', data=momenta)
+                tag_group.create_dataset('processes', data=processes)
+                tag_group.create_dataset('trackids', data=trackids)
+        except cppyy.gbl.std.exception:
+            print ("no mctruth found") 
+               
+        try:       
+            for tag in ["largeant"]:
+                tag_group = f.create_group(tag)
+                mcparts = get_mcpart(InputTag(tag))
+    
+                pdgs = []
+                trackids = []
+                mothers = []
+                processes = []
+                ntrajpoints = []
+                positions = []
+                momenta = []
+                for part in mcparts.product():
+                    pdgs.append(part.PdgCode())
+                    trackids.append(part.TrackId())
+                    mothers.append(part.Mother())
+                    processes.append(str(part.Process()))
+    
+                    npts = part.NumberTrajectoryPoints()
+                    ntrajpoints.append(npts)
+    
+                    for i in range(npts):
+                        pos = part.Position(i)
+                        mom = part.Momentum(i)
+                        positions.append([pos.X(), pos.Y(), pos.Z(), pos.T()])
+                        momenta.append([mom.Px(), mom.Py(), mom.Pz(), mom.E()])
+    
+                ntrajpoints = np.asarray(ntrajpoints, dtype='int32')
+                offsets = np.zeros(len(ntrajpoints) + 1, dtype='int64')
+                np.cumsum(ntrajpoints, out=offsets[1:])
+    
+                #Process names are written as fixed-width bytes rather than
+                #variable-length strings so they land in the compressed chunks too
+                maxproc = max([len(p) for p in processes] + [1])
+    
+                # def make(name, data):
+                #     #A chunk can't be bigger than an empty dataset, and there's
+                #     #nothing to compress in one either
+                #     if len(data) == 0:                 
+                #         return tag_group.create_dataset(name, data=data)
+                #     chunk = (min(4096, len(data)),) + data.shape[1:]
+                #     return tag_group.create_dataset(name, data=data, chunks=chunk,
+                #                                     )
+    
+                make(tag_group,'PDGs', np.asarray(pdgs, dtype='int32'))
+                make(tag_group,'trackids', np.asarray(trackids, dtype='int32'))
+                make(tag_group,'mothers', np.asarray(mothers, dtype='int32'))
+                make(tag_group,'processes', np.asarray(processes, dtype='S%d' % maxproc))
+                make(tag_group,'ntrajpoints', ntrajpoints)
+                make(tag_group,'offsets', offsets)
+                make(tag_group,'positions', np.asarray(positions, dtype='float32').reshape(-1, 4))
+                make(tag_group,'momenta', np.asarray(momenta, dtype='float32').reshape(-1, 4))
+        except cppyy.gbl.std.exception:
+                    print ("no mcpart found") 
+
+        tag_group = f.create_group("reco")
+        try:
+            track_pts = []
+            tracks = get_tracks(InputTag(args.track_tag))
+            for i, track in enumerate(tracks.product()):
+                for j in range(track.NumberTrajectoryPoints()):
+                    pt = track.TrajectoryPoint(j).position
+                    track_pts.append([pt.X(), pt.Y(), pt.Z()])
+            make(tag_group,'tracks', np.asarray(track_pts, dtype='float32').reshape(-1, 3))
+        except cppyy.gbl.std.exception:
+            print ("no tracks found") 
+
+        try:   
+            shower_infos = []
+            showers = get_showers(InputTag(args.shower_tag))
+            big = 0
+            for i, shower in enumerate(showers.product()):
+                local = [
+                    shower.ShowerStart().X(), shower.ShowerStart().Y(), shower.ShowerStart().Z(),
+                    shower.Direction().X(), shower.Direction().Y(), shower.Direction().Z(),
+                    shower.Length(), shower.OpenAngle(),
+                ] + [e for e in shower.Energy()]
+                big = max(len(local),big) # need to oversize this. 
+                shower_infos.append(local)
+            if (big > 0):    
+                make(tag_group,'showers', np.asarray(shower_infos, dtype='float32').reshape(-1, big))
+        except cppyy.gbl.std.exception:
+            print ("no showers found") 
+
+        tag_group = f.create_group("wires")
+        print ("wire tag",args.wire_tag)
+        try:
+            wire_output = []
+            wires = get_wires(InputTag(args.wire_tag))
+            print ("test",enumerate(wires.product()))
+            output = {}
+            
+            for n, wire in enumerate(wires.product()):
+                print(f'{n}/{len(wires.product())}', end='\r')
+                signals = wire.Signal()
+                output[wire.Channel()] = np.frombuffer(
+                    signals.data(), dtype=np.float32, count=signals.size()
+                ).copy()
+            print("got some wires")
+            make(tag_group,'wires',np.asarray([output[k] for k in sorted(output)],dtype='float32'))
+        except cppyy.gbl.std.exception:
+            print ("no wires found") 
+         
