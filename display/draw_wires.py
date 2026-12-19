@@ -2,6 +2,11 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 22:57 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:26 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:40 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 17:52 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 18:00 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:22 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:42 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -24,6 +29,7 @@ this sample's convention.
 """
 
 import argparse
+import os
 import sys
 import numpy as np
 import matplotlib as mpl
@@ -176,6 +182,55 @@ def rebin2d(a, n, func=np.sum):
         return a
     a = a[:r2, :c2]
     return func(a.reshape(r2 // n, n, c2 // n, n), axis=(1, 3))
+
+
+def _peak_index(sub, win_rows=1, win_cols=1):
+    """Locate the peak REGION of a (already-rebinned) block, robust to one hot cell.
+
+    Now that --tiled draws at single-pixel resolution, a lone noisy/hot pixel can
+    hijack a plain argmax and drag the --peak crop box onto nothing. Instead smooth
+    `sub` with a win_rows x win_cols box-average and take the argmax of THAT, so the
+    box centres on the brightest sustained cluster rather than a spike. The window
+    is rectangular because a pixel is not square in cm: wire pitch (~0.48 cm) and a
+    time tick (~0.08 cm) differ, so the caller passes DIFFERENT pixel counts per
+    axis to cover the same physical size (see --peak-window, in cm). Returns
+    (iw, it, val): the window-centre indices and the local window-mean charge there
+    (the mean, so cross-block comparisons stay on the same footing). A 1 x 1 window
+    falls back to the raw single-pixel argmax.
+    """
+    sub = np.asarray(sub, dtype=float)
+    if sub.size == 0:
+        return None
+    win_rows = max(1, int(win_rows))
+    win_cols = max(1, int(win_cols))
+    if win_rows <= 1 and win_cols <= 1:
+        iw, it = np.unravel_index(int(np.argmax(sub)), sub.shape)
+        return iw, it, float(sub[iw, it])
+    nrow, ncol = sub.shape
+    # integral (summed-area) image, zero-padded, for O(1) box sums at every cell
+    sat = np.zeros((nrow + 1, ncol + 1), dtype=float)
+    sat[1:, 1:] = np.cumsum(np.cumsum(sub, axis=0), axis=1)
+    hr, hc = win_rows // 2, win_cols // 2
+    r, c = np.arange(nrow), np.arange(ncol)
+    r0 = np.clip(r - hr, 0, nrow)[:, None]
+    r1 = np.clip(r + hr + 1, 0, nrow)[:, None]
+    c0 = np.clip(c - hc, 0, ncol)[None, :]
+    c1 = np.clip(c + hc + 1, 0, ncol)[None, :]
+    total = sat[r1, c1] - sat[r0, c1] - sat[r1, c0] + sat[r0, c0]
+    mean = total / ((r1 - r0) * (c1 - c0))     # clamped window, so edges stay fair
+    iw, it = np.unravel_index(int(np.argmax(mean)), mean.shape)
+    return iw, it, float(mean[iw, it])
+
+
+def _peak_win_pixels(peak_win_cm, pixelsize, pitch, tick_cm):
+    """Convert a physical --peak-window size (cm) into per-axis pixel counts for a
+    rebinned block: wires along axis 0 (pitch cm each), ticks along axis 1 (tick_cm
+    each), both already scaled by pixelsize. <=0 cm -> (1, 1) = single-pixel argmax."""
+    if peak_win_cm is None or peak_win_cm <= 0:
+        return 1, 1
+    win_r = max(1, int(round(peak_win_cm / (pixelsize * pitch))))
+    win_c = max(1, int(round(peak_win_cm / (pixelsize * tick_cm))))
+    return win_r, win_c
 
 
 def draw_wires(data, c0=0, c1=None, t0=0, t1=None,
@@ -540,7 +595,7 @@ def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
 def _draw_tiled_pdhd(data, t0=0, t1=None, vmin=-2.5, vmax=10.0, cmap='jet',
                      pixelsize=1, reduce='sum', only_active=True, apas=None,
                      suptitle=None, peak_cm=None, logscale=False,
-                     apa_labels=True, run_event=None, tracks=None):
+                     apa_labels=True, run_event=None, tracks=None, peak_win_cm=5.0):
     """ProtoDUNE-HD (NP04) collection-plane real-space view.
 
     ONE panel: beam z (0..460 cm) on the horizontal, drift x on the vertical with
@@ -578,7 +633,10 @@ def _draw_tiled_pdhd(data, t0=0, t1=None, vmin=-2.5, vmax=10.0, cmap='jet',
     # x = x_wall + sign * drift  (the SAME per-face split the FD uses, X_CH_MID=2080)
     faces = [("A", 1600, 2080, -1), ("B", 2080, 2560, +1)]
 
-    # rebin each face block; track the peak pixel's real (z, x) for --peak
+    # rebin each face block; track the peak REGION's real (z, x) for --peak. The
+    # peak window is peak_win_cm in BOTH directions, i.e. the same physical size, so
+    # it is a different pixel count along wires vs ticks (pitch != tick_cm).
+    win_r, win_c = _peak_win_pixels(peak_win_cm, pixelsize, pitch, tick_cm)
     blocks = {}
     peak = {"val": -np.inf, "z": None, "x": None}
     for ap in apas:
@@ -588,9 +646,9 @@ def _draw_tiled_pdhd(data, t0=0, t1=None, vmin=-2.5, vmax=10.0, cmap='jet',
             sub = rebin2d(np.asarray(data[base + lo:base + hi, t0:t1]),
                           pixelsize, REDUCERS[reduce])
             blocks[(ap, fname)] = sub
-            if sub.size:
-                iw, it = np.unravel_index(int(np.argmax(sub)), sub.shape)
-                v = float(sub[iw, it])
+            pk = _peak_index(sub, win_r, win_c)
+            if pk is not None:
+                iw, it, v = pk
                 if v > peak["val"]:
                     peak.update(
                         val=v,
@@ -689,7 +747,8 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
                cmap='jet', pixelsize=1, reduce='sum', only_active=True,
                apas=None, suptitle=None, caption=None, peak_cm=None,
                logscale=False, truth_vertices=None, apa_labels=True,
-               truth_parts=None, run_event=None, geom_kind="fd", tracks=None):
+               truth_parts=None, run_event=None, geom_kind="fd", tracks=None,
+               peak_win_cm=5.0):
     """Collection-plane real-space event display: spatial z (beam) on x, drift
     (time * TIME_TICK_CM) on y, with every APA tiled at its true z position.
 
@@ -732,7 +791,8 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
             data, t0=t0, t1=t1, vmin=vmin, vmax=vmax, cmap=cmap,
             pixelsize=pixelsize, reduce=reduce, only_active=only_active,
             apas=apas, suptitle=suptitle, peak_cm=peak_cm, logscale=logscale,
-            apa_labels=apa_labels, run_event=run_event, tracks=tracks)
+            apa_labels=apa_labels, run_event=run_event, tracks=tracks,
+            peak_win_cm=peak_win_cm)
     if isinstance(data, str):
         data = np.load(data, mmap_mode='r')
     nchan, nticks = data.shape
@@ -777,7 +837,10 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
 
     # first pass: rebin every face block so a None vmin/vmax can autoscale to one
     # shared range (one ROOT-style z-axis across the whole event), and track the
-    # highest-charge pixel's real (z, drift) for --peak.
+    # highest-charge REGION's real (z, drift) for --peak. The peak window is
+    # peak_win_cm in BOTH directions (same physical size => different pixel counts
+    # along wires vs ticks, since pitch != tick_cm).
+    win_r, win_c = _peak_win_pixels(peak_win_cm, pixelsize, pitch, tick_cm)
     blocks = {}
     peak = {"val": -np.inf, "z": None, "d": None, "yrow": None}
     for ap in apas:
@@ -788,9 +851,9 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
             sub = rebin2d(np.asarray(data[base + lo:base + hi, t0:t1]),
                           pixelsize, REDUCERS[reduce])
             blocks[(ap, fname)] = sub
-            if sub.size:
-                iw, it = np.unravel_index(int(np.argmax(sub)), sub.shape)
-                v = float(sub[iw, it])
+            pk = _peak_index(sub, win_r, win_c)
+            if pk is not None:
+                iw, it, v = pk
                 if v > peak["val"]:
                     peak.update(
                         val=v, yrow=aprow,
@@ -988,6 +1051,130 @@ def _active_channel_range(data):
     return int(nz[0]), int(nz[-1]) + 1
 
 
+def _render_event(ev, args, out_path, pdf=None):
+    """Draw the one event `ev` is currently pointed at. If `pdf` (an open
+    matplotlib PdfPages) is given, append the figure as one page to it; else save
+    it to out_path, or show it if both are None. Called once per event by main()'s
+    loop -- for --onepdf the whole loop shares a single pdf, one event per page."""
+    data = ev.wires
+    if ev.n_events > 1:
+        print("event {} of {}  (id {})".format(
+            ev.event_pos, ev.n_events, ev.event_id))
+    print("loaded {}  shape={}  dtype={}".format(args.file, data.shape, data.dtype))
+    rinfo = ev.run_event                       # info/info -> generator/info -> name
+    # Reco tracks (present in DATA and MC) to overlay, unless --tracks off.
+    trk_segs = ev.tracks(max_step_cm=args.track_gap) if args.tracks == "on" else None
+    if trk_segs:
+        print("reco: {} track(s) to overlay".format(len(trk_segs)))
+
+    if args.tiled:
+        apas = None
+        if args.apas:
+            apas = [int(x) for x in args.apas.split(',') if x != '']
+        # MC truth table/caption/vertex: only when the event has a generator
+        # group (load_truth returns [] for raw data, older dumps, or a .npy with
+        # no truth) -- then no table, no caption, no vertex marker (silent skip).
+        caption, tverts, tparts = None, None, None
+        if _HAVE_TRUTH:
+            allparts = truthmod.load_truth(ev)              # all gen particles ([] if none)
+            if allparts:
+                # Default: show the initial state (beam nu + target) and the
+                # final state Geant4 actually tracks out of the nucleus. The
+                # intermediate particles (resonances that decayed and FSI-
+                # absorbed hadrons) stay inside the nucleus, so they are hidden
+                # unless --show_int (then parenthesised); the non-observable
+                # bookkeeping (GENIE pseudo + bare partons: quarks, diquarks,
+                # strings) needs --show_genie on top of that.
+                def _keep(q):
+                    if q.get("role") in ("initial", "final"):
+                        return True
+                    if not args.show_int:
+                        return False
+                    return args.show_genie or not truthmod.is_unphysical(q)
+                tparts = [q for q in allparts if _keep(q)]
+                tverts = tparts[:1] if tparts else None         # one + at vertex
+                caption = truthmod.describe(                     # fallback (no table)
+                    [q for q in tparts if q.get("role") == "final"], tex=True)
+                nfin = sum(1 for q in tparts if q.get("role") == "final")
+                nini = sum(1 for q in tparts if q.get("role") == "initial")
+                print("truth: {} final-state + {} initial at vertex {}"
+                      " ({} intermediate/pseudo hidden)".format(
+                          nfin, nini, truthmod.vertex_of(allparts),
+                          len(allparts) - len(tparts)))
+            elif args.truth:
+                print("truth: no generator group in", args.truth)
+        kind = geom.resolve_geom_kind(args.geom, args.file)
+        if kind == "pdhd":
+            fig, axes = draw_tiled(
+                data, geom_kind="pdhd", t0=args.t0, t1=args.t1,
+                vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+                pixelsize=args.pixelsize, reduce=args.rebin,
+                only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
+                peak_win_cm=args.peak_window,
+                logscale=args.log, apa_labels=args.apa_labels, run_event=rinfo,
+                tracks=trk_segs, suptitle="ProtoDUNE-HD collection-plane view")
+            print("drew tiled PDHD real-space event")
+        else:
+            fig, axes = draw_tiled(
+                data, grid=args.grid, t0=args.t0, t1=args.t1,
+                vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+                pixelsize=args.pixelsize, reduce=args.rebin,
+                only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
+                peak_win_cm=args.peak_window,
+                logscale=args.log, caption=caption, truth_vertices=tverts,
+                apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
+                tracks=trk_segs, suptitle="collection-plane view")
+            print("drew tiled real-space event ({} grid)".format(args.grid))
+    elif args.panels:
+        apas = None
+        if args.apas:
+            apas = [int(x) for x in args.apas.split(',') if x != '']
+        if args.view:
+            views = [args.view]
+        else:
+            views = [v.strip().upper() for v in args.views.split(',') if v.strip()]
+        fig, axes = draw_apa_panels(
+            data, apas=apas, views=views, t0=args.t0, t1=args.t1,
+            vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+            only_active=not args.all_apas, pixelsize=args.pixelsize,
+            reduce=args.rebin, real=args.real, grid=args.grid, logscale=args.log,
+            suptitle="wire signals by APA / view", run_event=rinfo)
+        print("drew {} APA rows x {} views".format(len(axes), len(views)))
+    else:
+        if args.view:
+            print("note: --view only selects columns in --panels; the default "
+                  "single-image mode shows ALL channels (drift vs channel). For "
+                  "a spatial collection ({}) view in 1x2x6 cm coordinates use "
+                  "--tiled (z on x, drift on y, APAs placed at their true z).".
+                  format(args.view))
+        if args.real:
+            print("note: --real applies to --panels (per-APA/view); "
+                  "ignored for the single-image mode (x axis mixes views).")
+        c0, c1 = args.c0, args.c1
+        if args.active:
+            c0, c1 = _active_channel_range(data)
+            print("active channels: {}:{}".format(c0, c1))
+        fig, ax, im = draw_wires(data, c0=c0, c1=c1, t0=args.t0, t1=args.t1,
+                                 vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
+                                 pixelsize=args.pixelsize, reduce=args.rebin,
+                                 logscale=args.log)
+        fig.tight_layout()
+
+    # bbox_inches="tight" crops the saved output to the actual drawn content (axes,
+    # labels, title, truth table) so the wide reserved side margins do not leave a
+    # huge band of white space for narrow (few-APA) events.
+    if pdf is not None:
+        pdf.savefig(fig, dpi=args.dpi, bbox_inches="tight", pad_inches=0.1)
+        print("added event {} as a PDF page".format(ev.event_pos))
+        plt.close(fig)        # free it so a long --first..--last loop doesn't pile up figures
+    elif out_path:
+        fig.savefig(out_path, dpi=args.dpi, bbox_inches="tight", pad_inches=0.1)
+        print("saved", out_path)
+        plt.close(fig)        # free it so a long --first..--last loop doesn't pile up figures
+    else:
+        plt.show()
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument('-f', '--file', default='dump_wires.npy',
@@ -1024,8 +1211,14 @@ def main():
     p.add_argument('--peak', nargs='?', type=float, const=50.0, default=None,
                    metavar='CM',
                    help='with --tiled, crop to a CM x CM box (default 50) around '
-                        'the highest-charge pixel, and draw only the y-row that '
-                        'pixel falls in; omit to show the whole detector')
+                        'the highest-charge REGION (see --peak-window), and draw '
+                        'only the y-row it falls in; omit to show the whole detector')
+    p.add_argument('--peak-window', type=float, default=5.0, metavar='CM',
+                   dest='peak_window',
+                   help='for --peak: average over a CM x CM physical window (same '
+                        'size along wires and drift) when locating the peak region, '
+                        'so one hot cell cannot hijack the crop box (default 5 cm; '
+                        'use 0 for the old single-pixel argmax)')
     p.add_argument('--apas', type=str, default=None,
                    help='comma-separated APA indices for --panels '
                         '(default: APAs with signal)')
@@ -1090,7 +1283,32 @@ def main():
                         'within a track are sub-cm apart, but pandora sometimes '
                         'stores a point well off its neighbours; this stops a '
                         'line being drawn across that gap. 0 disables')
+    p.add_argument('--event', default=None, metavar='SEL',
+                   help='for a MULTI-event file (/run/event/...), draw a SINGLE '
+                        'event: an index (0-based), a run/event id (e.g. '
+                        '74574126/69301), or an event number as eNNN (e.g. '
+                        'e69310). Overrides --first/--last. See --list-events.')
+    p.add_argument('--first', type=int, default=0, metavar='I',
+                   help='first event index to draw in a multi-event file '
+                        '(default 0). With --last, loops the range and writes one '
+                        'output file per event (the event index is appended to '
+                        '-o). Defaults --first 0 --last 0 = just the one event.')
+    p.add_argument('--last', type=int, default=0, metavar='I',
+                   help='last event index (inclusive) to draw (default 0). '
+                        'Clamped to the number of events in the file.')
+    p.add_argument('--list-events', action='store_true', dest='list_events',
+                   help='list the run/event pairs in a multi-event file (index, '
+                        'id, run, event) and exit, without drawing')
+    p.add_argument('--deprecate', choices=['off', 'warn', 'error'], default=None,
+                   help='how to treat the legacy one-event-per-file .npy input '
+                        '(off=silent, warn=one-time notice, error=refuse it). '
+                        'Default comes from $READH5_DEPRECATE, else warn. The '
+                        'combined .h5 is never affected')
     p.add_argument('-o', '--out', default=None, help='save image to this path')
+    p.add_argument('--onepdf', action='store_true',
+                   help='with --first/--last (or --all), write every event into a '
+                        'SINGLE multi-page PDF (one event per page) at -o instead '
+                        'of a separate file per event; -o is forced to .pdf')
     p.add_argument('--dpi', type=int, default=150,
                    help='output resolution for raster formats (default 150); '
                         'raise it (e.g. --dpi 300) for crisper labels and the '
@@ -1101,117 +1319,78 @@ def main():
     if args.autoscale:
         args.vmax = None  # autoscale the maximum to the data
 
+    # --list-events: print the run/event header of a multi-event file and stop.
+    if args.list_events:
+        rows = readh5.event_table(args.file)
+        print("{} event(s) in {}".format(len(rows), args.file))
+        meta = readh5.file_metadata(args.file)     # provenance, if the file has it
+        if meta:
+            src = meta.get("name") or meta.get("raw")
+            if src:
+                print("  source: {}".format(src))
+            if meta.get("namespace"):
+                print("  namespace: {}".format(meta["namespace"]))
+        for r in rows:
+            sub = r.get("subrun")
+            subtxt = "  subrun {}".format(sub) if sub is not None else ""
+            print("  [{:4d}]  {:<24}  run {}{}  event {}".format(
+                r["pos"], r["id"] or "(single)", r["run"], subtxt, r["event"]))
+        return
+
     # One container reads the event (wires + run/event + MC truth + reco tracks);
     # the rest of main() just asks it for what it needs. --truth, if given,
     # points at a separate truth h5 for a bare .npy; a combined .h5 carries its own.
-    ev = readh5.Event(args.file, truth_path=args.truth)
-    data = ev.wires
-    print("loaded {}  shape={}  dtype={}".format(args.file, data.shape, data.dtype))
-    rinfo = ev.run_event                       # info/info -> generator/info -> name
-    # Reco tracks (present in DATA and MC) to overlay, unless --tracks off.
-    trk_segs = ev.tracks(max_step_cm=args.track_gap) if args.tracks == "on" else None
-    if trk_segs:
-        print("reco: {} track(s) to overlay".format(len(trk_segs)))
-
-    if args.tiled:
-        apas = None
-        if args.apas:
-            apas = [int(x) for x in args.apas.split(',') if x != '']
-        # MC truth table/caption/vertex: only when the event has a generator
-        # group (load_truth returns [] for raw data, older dumps, or a .npy with
-        # no truth) -- then no table, no caption, no vertex marker (silent skip).
-        caption, tverts, tparts = None, None, None
-        if _HAVE_TRUTH:
-            allparts = truthmod.load_truth(ev)              # all gen particles ([] if none)
-            if allparts:
-                # Default: show the initial state (beam nu + target) and the
-                # final state Geant4 actually tracks out of the nucleus. The
-                # intermediate particles (resonances that decayed and FSI-
-                # absorbed hadrons) stay inside the nucleus, so they are hidden
-                # unless --show_int (then parenthesised); the non-observable
-                # bookkeeping (GENIE pseudo + bare partons: quarks, diquarks,
-                # strings) needs --show_genie on top of that.
-                def _keep(q):
-                    if q.get("role") in ("initial", "final"):
-                        return True
-                    if not args.show_int:
-                        return False
-                    return args.show_genie or not truthmod.is_unphysical(q)
-                tparts = [q for q in allparts if _keep(q)]
-                tverts = tparts[:1] if tparts else None         # one + at vertex
-                caption = truthmod.describe(                     # fallback (no table)
-                    [q for q in tparts if q.get("role") == "final"], tex=True)
-                nfin = sum(1 for q in tparts if q.get("role") == "final")
-                nini = sum(1 for q in tparts if q.get("role") == "initial")
-                print("truth: {} final-state + {} initial at vertex {}"
-                      " ({} intermediate/pseudo hidden)".format(
-                          nfin, nini, truthmod.vertex_of(allparts),
-                          len(allparts) - len(tparts)))
-            elif args.truth:
-                print("truth: no generator group in", args.truth)
-        kind = geom.resolve_geom_kind(args.geom, args.file)
-        if kind == "pdhd":
-            fig, axes = draw_tiled(
-                data, geom_kind="pdhd", t0=args.t0, t1=args.t1,
-                vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
-                pixelsize=args.pixelsize, reduce=args.rebin,
-                only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
-                logscale=args.log, apa_labels=args.apa_labels, run_event=rinfo,
-                tracks=trk_segs, suptitle="ProtoDUNE-HD collection-plane view")
-            print("drew tiled PDHD real-space event")
-        else:
-            fig, axes = draw_tiled(
-                data, grid=args.grid, t0=args.t0, t1=args.t1,
-                vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
-                pixelsize=args.pixelsize, reduce=args.rebin,
-                only_active=not args.all_apas, apas=apas, peak_cm=args.peak,
-                logscale=args.log, caption=caption, truth_vertices=tverts,
-                apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
-                tracks=trk_segs, suptitle="collection-plane view")
-            print("drew tiled real-space event ({} grid)".format(args.grid))
-    elif args.panels:
-        apas = None
-        if args.apas:
-            apas = [int(x) for x in args.apas.split(',') if x != '']
-        if args.view:
-            views = [args.view]
-        else:
-            views = [v.strip().upper() for v in args.views.split(',') if v.strip()]
-        fig, axes = draw_apa_panels(
-            data, apas=apas, views=views, t0=args.t0, t1=args.t1,
-            vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
-            only_active=not args.all_apas, pixelsize=args.pixelsize,
-            reduce=args.rebin, real=args.real, grid=args.grid, logscale=args.log,
-            suptitle="wire signals by APA / view", run_event=rinfo)
-        print("drew {} APA rows x {} views".format(len(axes), len(views)))
+    # --event picks one event out of a multi-event (/run/event/...) file.
+    ev = readh5.Event(args.file, truth_path=args.truth, event=args.event,
+                      deprecate=args.deprecate)
+    # Which events to render: --event picks ONE (by index / id / eNNN); otherwise
+    # the --first..--last index range (default 0..0 = just the first event, so the
+    # old single-event behaviour is unchanged). One output file per event: when
+    # more than one is drawn, the event index is appended to -o (foo.png ->
+    # foo_0.png, foo_1.png, ...). select_event() switches event on the open file.
+    if args.event is not None:
+        indices = [ev.event_pos]
     else:
-        if args.view:
-            print("note: --view only selects columns in --panels; the default "
-                  "single-image mode shows ALL channels (drift vs channel). For "
-                  "a spatial collection ({}) view in 1x2x6 cm coordinates use "
-                  "--tiled (z on x, drift on y, APAs placed at their true z).".
-                  format(args.view))
-        if args.real:
-            print("note: --real applies to --panels (per-APA/view); "
-                  "ignored for the single-image mode (x axis mixes views).")
-        c0, c1 = args.c0, args.c1
-        if args.active:
-            c0, c1 = _active_channel_range(data)
-            print("active channels: {}:{}".format(c0, c1))
-        fig, ax, im = draw_wires(data, c0=c0, c1=c1, t0=args.t0, t1=args.t1,
-                                 vmin=args.vmin, vmax=args.vmax, cmap=args.cmap,
-                                 pixelsize=args.pixelsize, reduce=args.rebin,
-                                 logscale=args.log)
-        fig.tight_layout()
-
-    if args.out:
-        # bbox_inches="tight" crops the saved image to the actual drawn content
-        # (axes, labels, title, truth table) so the wide reserved side margins do
-        # not leave a huge band of white space for narrow (few-APA) events.
-        fig.savefig(args.out, dpi=args.dpi, bbox_inches="tight", pad_inches=0.1)
-        print("saved", args.out)
-    else:
-        plt.show()
+        n_ev = ev.n_events
+        lo, hi = max(0, args.first), min(n_ev - 1, args.last)
+        if hi < lo:
+            raise SystemExit("--first {} > --last {} (file has {} event(s))".format(
+                args.first, args.last, n_ev))
+        indices = list(range(lo, hi + 1))
+    multi = len(indices) > 1
+    # Tag the output name with the event range drawn, then (if --peak) the crop size,
+    # both before the extension: foo.png -> foo_<first>_<last>_peak_50.png. The range
+    # tag marks a quick test (foo_0_0_...) apart from a full run (foo_0_99_...); it is
+    # added only for the --first/--last range mode (not an explicit single --event).
+    # Applied once to -o, so per-event files and the single --onepdf file both carry
+    # the tags (the per-event index is appended afterwards: foo_0_99_peak_50_7.png).
+    if args.out and args.event is None:
+        _b, _e = os.path.splitext(args.out)
+        args.out = "{}_{}_{}{}".format(_b, lo, hi, _e)
+    if args.out and args.peak is not None:
+        _b, _e = os.path.splitext(args.out)
+        args.out = "{}_peak_{:g}{}".format(_b, args.peak, _e)
+    # --onepdf: every event goes into ONE multi-page PDF (one event per page)
+    # instead of a separate file each. Needs -o to name the file (forced to .pdf).
+    if args.onepdf:
+        if not args.out:
+            raise SystemExit("--onepdf needs -o FILE.pdf to write the pages to")
+        from matplotlib.backends.backend_pdf import PdfPages
+        base, ext = os.path.splitext(args.out)
+        pdf_path = args.out if ext.lower() == ".pdf" else base + ".pdf"
+        with PdfPages(pdf_path) as pdf:
+            for pos in indices:
+                ev.select_event(pos)
+                _render_event(ev, args, None, pdf=pdf)
+        print("wrote {} page(s) to {}".format(len(indices), pdf_path))
+        return
+    for pos in indices:
+        ev.select_event(pos)
+        out_path = args.out
+        if out_path and multi:
+            base, ext = os.path.splitext(out_path)
+            out_path = "{}_{}{}".format(base, ev.event_pos, ext)
+        _render_event(ev, args, out_path)
 
 
 if __name__ == '__main__':

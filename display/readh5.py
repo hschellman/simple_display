@@ -2,6 +2,8 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 22:57 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:16 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:40 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:22 UTC
 """
 Event input: ONE place that reads an event off disk and hands back its arrays in
 usable form, so the rest of the code (draw_wires.py, truth.py) only consumes --
@@ -11,21 +13,29 @@ The `Event` container understands every input the dumps produce:
 
     .npy / .npy.gz   a bare wire array (channels x ticks); truth/reco, if any,
                      live in a parallel _truth_N.h5 (legacy layout)
-    .h5  / .h5.gz    the newer combined file: the wire array as dataset
-                     `wires/wires`, plus groups `info` (run/event), `generator`
-                     (MC truth), `largeant` (Geant4) and `reco` (tracks/showers)
+    .h5  / .h5.gz    the combined file: the wire array as dataset `wires/wires`,
+                     plus groups `info` (run/event), `generator` (MC truth),
+                     `largeant` (Geant4) and `reco` (tracks/showers). Either ONE
+                     event at the file root, OR MANY events nested as
+                     /run/event/<those same groups> (a 100-event bundle). Each
+                     group that holds a `wires/wires` is one event; `event=`
+                     selects which (index, 'run/event' id, or 'eNNN'), default
+                     the first. event_pairs(path)/event_table(path) list them
+                     without reading any wires (the file has no index yet).
 
 A .gz is decompressed to a temp file (h5py / np.load can't read a gzip stream in
 place); temp files and open handles are released by close() or at interpreter
 exit. Open one with `Event(path)` (optionally `truth_path=` to point at a legacy
-parallel truth h5), then ask it for what you need:
+parallel truth h5, or `event=` to pick one of a multi-event file), then ask it
+for what you need:
 
-    ev = Event(args.file)
+    ev = Event(args.file)            # or Event(args.file, event=7 / 'e69350')
     ev.wires            # 2D (channel, tick) array-like (lazy h5 dataset / mmap)
     ev.run_event        # {'run','subrun','event'[, 'time']} or None
     ev.generator()      # raw generator arrays (dict) or None   -> truth.py
     ev.largeant()       # raw Geant4 arrays (dict) or None       -> truth.py
     ev.tracks()         # list of (M,3) reco track point arrays  -> draw_wires
+    ev.n_events, ev.events, ev.event_id, ev.event_pos   # multi-event bookkeeping
 
 Reading is separated from using on purpose: this module shapes the arrays (units
 left as stored, columns documented), while truth.py interprets the MC and
@@ -37,9 +47,37 @@ import gzip
 import os
 import re
 import shutil
+import sys
 import tempfile
 
 import numpy as np
+
+
+# ---- deprecation of the legacy one-event-per-file inputs --------------------
+# The bare .npy / .npy.gz wire array (with its parallel _truth_N.h5) predates the
+# combined .h5; support stays for now but is on notice -- it will be removed in
+# favour of the combined (and multi-event /run/event/) .h5. The mode comes from
+# the READH5_DEPRECATE env var, default 'warn'; code or --deprecate can override:
+#   off   : silent (no notice)
+#   warn  : a one-time stderr notice per reason (default)
+#   error : refuse the legacy input (to find/kill the last users before removal)
+DEPRECATE_MODE = os.environ.get("READH5_DEPRECATE", "warn").strip().lower()
+_DEPRECATED_SEEN = set()
+
+
+def _deprecate(reason, mode=None):
+    """Report use of a deprecated input per DEPRECATE_MODE (or an explicit mode)."""
+    m = (mode or DEPRECATE_MODE or "warn").strip().lower()
+    if m in ("off", "none", ""):
+        return
+    msg = ("DEPRECATED input: {} -- this older per-file format is on its way out; "
+           "use the combined .h5 (one event, or many as /run/event/...)."
+           .format(reason))
+    if m == "error":
+        raise SystemExit("error: " + msg)
+    if reason not in _DEPRECATED_SEEN:          # warn: once per reason per process
+        _DEPRECATED_SEEN.add(reason)
+        print("warning: " + msg, file=sys.stderr)
 
 # temp files + open h5 handles to release at exit (also freed by Event.close)
 _OPEN = []
@@ -140,20 +178,170 @@ def parallel_truth_path(event_path):
     return None
 
 
-class Event:
-    """One event's data, read once and offered on demand. See the module docstring."""
+def _open_h5_file(path):
+    """Open an .h5 / .h5.gz read-only. Returns (h5py.File, temp_or_None); the
+    caller closes the file and unlinks temp (h5py can't read a gzip stream, so a
+    .gz is decompressed to a temp file first)."""
+    import h5py
+    p, tmp = str(path), None
+    if p.lower().endswith(".gz"):
+        p = _gunzip_to_temp(path, ".h5")
+        tmp = p
+    return h5py.File(p, "r"), tmp
 
-    def __init__(self, path, truth_path=None):
+
+def _find_event_groups(g, path="", out=None):
+    """Recursively collect (id, group) for every subgroup that directly holds a
+    `wires/wires` dataset -- i.e. each event. Supports the newer multi-event
+    layout /run/event/<old-tag>/... (id = 'run/event') and a single combined file
+    (id = '', the file root is the one event). Ordered by group name = run, event."""
+    if out is None:
+        out = []
+    try:
+        is_event = "wires/wires" in g
+    except (TypeError, KeyError):
+        is_event = False
+    if is_event:
+        out.append((path, g))
+        return out
+    for k in sorted(g.keys()):
+        if k == "file_info":                # provenance/index group, not an event
+            continue
+        sub = g[k]
+        if hasattr(sub, "keys"):            # a group -> descend
+            _find_event_groups(sub, (path + "/" + k) if path else k, out)
+    return out
+
+
+def _read_eventlist(f):
+    """The /file_info/eventlist index as an (N, 3) int64 array [run, subrun, event],
+    or None if the file has no usable index. One small read, no group I/O."""
+    try:
+        el = np.asarray(f["file_info"]["eventlist"][()])
+    except (KeyError, TypeError, ValueError):
+        return None
+    return el if (el.ndim == 2 and el.shape[1] >= 3) else None
+
+
+def _eventlist_leaves(f):
+    """Fast path: build the (id, group) event list from /file_info/eventlist instead
+    of walking every group. The group is left None here -- it is opened lazily, only
+    for the event actually selected -- so discovery is a single array read regardless
+    of how many events the file holds. id = '<run:010d>/<event:010d>'. Returns None
+    when there is no index, so the caller falls back to _find_event_groups."""
+    el = _read_eventlist(f)
+    if el is None:
+        return None
+    return [("{:010d}/{:010d}".format(int(r[0]), int(r[2])), None) for r in el]
+
+
+def _event_leaves(f):
+    """Event (id, group) list for a combined file: the /file_info/eventlist fast path
+    when present (groups opened lazily at select time), else a full walk of the
+    groups (_find_event_groups, which carries the open group handles)."""
+    leaves = _eventlist_leaves(f)
+    return leaves if leaves is not None else _find_event_groups(f)
+
+
+def file_metadata(path):
+    """Provenance dict from /file_info/metadata (a JSON string), or None if the file
+    has no such record. Carries the source file name, namespace, checksums, size,
+    timestamps, etc. Opens and closes the file."""
+    import json
+    f, tmp = _open_h5_file(path)
+    try:
+        if "file_info" in f and "metadata" in f["file_info"]:
+            raw = f["file_info"]["metadata"][()]
+            if isinstance(raw, bytes):
+                raw = raw.decode("utf-8", "replace")
+            try:
+                return json.loads(raw)
+            except (ValueError, TypeError):
+                return {"raw": raw}
+        return None
+    finally:
+        f.close()
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def event_pairs(path):
+    """List the event ids in a combined .h5(.gz) WITHOUT reading any wires: a list
+    of 'run/event' strings (newer multi-event file), or [''] for a single-event
+    file. Opens and closes the file (a .gz is decompressed to a temp first)."""
+    f, tmp = _open_h5_file(path)
+    try:
+        return [p for p, _ in _event_leaves(f)]
+    finally:
+        f.close()
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+def event_table(path):
+    """The event list decoded to dicts {pos, id, run, subrun, event}. When the file
+    has a /file_info/eventlist index, run/subrun/event come straight from it (subrun
+    included); otherwise they are parsed from the run/event group-name id
+    ('0074574126/0000069301' -> run 74574126, event 69301; subrun None). The header
+    the driver prints with --list-events. Opens and closes the file once."""
+    f, tmp = _open_h5_file(path)
+    try:
+        el = _read_eventlist(f)
+        if el is not None:                        # fast path: index carries subrun
+            return [{"pos": i, "id": "{:010d}/{:010d}".format(int(r[0]), int(r[2])),
+                     "run": int(r[0]), "subrun": int(r[1]), "event": int(r[2])}
+                    for i, r in enumerate(el)]
+        rows = []                                 # fallback: parse the group-name id
+        for i, (pid, _) in enumerate(_find_event_groups(f)):
+            bits = [b for b in pid.split("/") if b != ""]
+            run = int(bits[0]) if len(bits) >= 2 and bits[0].isdigit() else None
+            evt = int(bits[-1]) if bits and bits[-1].isdigit() else None
+            rows.append({"pos": i, "id": pid, "run": run, "subrun": None,
+                         "event": evt})
+        return rows
+    finally:
+        f.close()
+        if tmp:
+            try:
+                os.unlink(tmp)
+            except OSError:
+                pass
+
+
+class Event:
+    """One event's data, read once and offered on demand. See the module docstring.
+
+    For a multi-event file (/run/event/<old-tag>/...), `event` selects which one:
+    an int index (0-based position, default 0), a 'run/event' id, a bare event
+    number as 'e69301', or the event number alone if it is unambiguous. .events
+    lists the ids, .n_events counts them, .event_id / .event_pos name the chosen one."""
+
+    def __init__(self, path, truth_path=None, event=None, deprecate=None):
         self.path = str(path)
         self._f = None            # h5py.File for the event (None for a .npy)
-        self._tf = None           # h5py.File that holds the truth/reco groups
+        self._tf = None           # group/File that holds the truth/reco groups
         self._wires = None
         self._run_event = False   # False = not yet resolved (None is a valid value)
         self._owned = []          # (handle_or_None, temp_path_or_None) this event made
+        self.events = [""]        # event ids in the file ([''] = one event)
+        self.event_id = ""        # id of the selected event ('run/event' or '')
+        self.event_pos = 0        # its index in self.events
+        self.legacy = None        # reason string if this is a deprecated input, else None
+        self._leaves = []         # [(id, group)] event groups (multi-event .h5); [] otherwise
+        self._external_truth = False  # True if truth/reco come from a separate --truth file
         low = self.path.lower()
 
         # --- the wire array --------------------------------------------------
         if low.endswith(".npy") or low.endswith(".npy.gz"):
+            # legacy one-event-per-file: a bare wire array + a parallel truth h5.
+            self.legacy = "bare .npy wire array ({})".format(os.path.basename(self.path))
+            _deprecate(self.legacy, mode=deprecate)
             p = self.path
             if low.endswith(".gz"):
                 p = _gunzip_to_temp(p, ".npy")
@@ -165,16 +353,87 @@ class Event:
                 self._tf = self._open_h5(tp)
         else:
             self._f = self._open_h5(self.path)
-            if "wires/wires" not in self._f:
+            # /file_info/eventlist fast path when present, else walk the groups
+            self._leaves = _event_leaves(self._f)        # [(id, group), ...] one per event
+            if not self._leaves:
                 raise SystemExit("error: {} has no wires/wires dataset (top-"
                                  "level keys: {})".format(
                                      self.path, ", ".join(self._f.keys())))
-            self._wires = self._f["wires/wires"]
-            # an explicit --truth overrides the in-file truth; else use this file
+            self.events = [pid for pid, _ in self._leaves]
+            # an explicit --truth overrides every event's in-file truth
             if truth_path and os.path.exists(truth_path):
                 self._tf = self._open_h5(truth_path)
+                self._external_truth = True
+            self.select_event(event)                     # sets wires/_tf/id/pos
+
+    @property
+    def n_events(self):
+        """How many events the file holds (1 for a single-event / .npy file)."""
+        return len(self.events)
+
+    def select_event(self, event):
+        """Point this Event at another event of the SAME open file (no reopen):
+        `event` is an index / 'run/event' id / 'eNNN' (see the class docstring).
+        Lets a caller loop over a multi-event file cheaply. Returns self."""
+        if not self._leaves:                 # single-event / .npy: only event 0
+            if event not in (None, 0, "0", ""):
+                raise SystemExit("{} holds a single event; cannot select {!r}".format(
+                    self.path, event))
+            return self
+        root, self.event_id, self.event_pos = self._select_event(self._leaves, event)
+        if root is None:                     # fast-path leaf: open its group now
+            try:
+                root = self._f[self.event_id]
+            except KeyError:
+                raise SystemExit("event {!r}: /file_info index lists {} but the "
+                                 "group is missing in {}".format(
+                                     event, self.event_id, self.path))
+        self._wires = root["wires/wires"]
+        if not self._external_truth:
+            self._tf = root                  # in-file truth/reco for THIS event
+        self._run_event = False              # re-resolve run/event for the new event
+        return self
+
+    def _select_event(self, leaves, event):
+        """Pick (group, id, pos) from leaves for the `event` selector; see the
+        class docstring. Raises SystemExit with the available ids on a miss."""
+        ids = [pid for pid, _ in leaves]
+        n = len(leaves)
+        idx = 0
+        if event is not None:
+            s = str(event).strip()
+            if "/" in s:                                  # 'run/event' id
+                idx = self._match_id(ids, s.strip("/"))
+            elif s[:1] in ("e", "E") and s[1:].isdigit():  # explicit event number
+                idx = self._match_evtnum(ids, int(s[1:]))
+            elif s.lstrip("-").isdigit():                 # bare int -> index
+                idx = int(s)
+                if idx < 0:
+                    idx += n
             else:
-                self._tf = self._f
+                idx = self._match_id(ids, s)
+        if not (0 <= idx < n):
+            raise SystemExit("event {!r}: index {} out of range 0..{} in {}".format(
+                event, idx, n - 1, self.path))
+        return leaves[idx][1], ids[idx], idx
+
+    def _bad_event(self, event, ids):
+        shown = ", ".join(ids[:8]) + (" ..." if len(ids) > 8 else "")
+        raise SystemExit("event {!r} not found in {} ({} events: {})".format(
+            event, self.path, len(ids), shown))
+
+    def _match_id(self, ids, want):
+        for i, pid in enumerate(ids):
+            if pid == want or pid.split("/")[-1] == want or pid.endswith("/" + want):
+                return i
+        self._bad_event(want, ids)
+
+    def _match_evtnum(self, ids, num):
+        for i, pid in enumerate(ids):
+            tail = pid.split("/")[-1]
+            if tail.isdigit() and int(tail) == num:
+                return i
+        self._bad_event("e{}".format(num), ids)
 
     def _own(self, handle, tmp):
         """Record a handle / temp file so it's freed by close() and at exit."""
@@ -183,12 +442,7 @@ class Event:
         _OPEN.append(rec)
 
     def _open_h5(self, path):
-        import h5py
-        p, tmp = path, None
-        if path.lower().endswith(".gz"):
-            p = _gunzip_to_temp(path, ".h5")
-            tmp = p
-        f = h5py.File(p, "r")
+        f, tmp = _open_h5_file(path)
         self._own(f, tmp)
         return f
 
