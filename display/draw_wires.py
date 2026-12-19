@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 22:57 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:26 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -423,18 +424,23 @@ def _run_event_label(run_event):
 def _overlay_tracks(tracks, ax_for):
     """Overlay reco tracks as thin white polylines, returning the number drawn.
 
-    tracks is a list of (M,3) (x,y,z cm) point arrays (readh5.Event.tracks).
-    ax_for(mean_y) picks the Axes a track is drawn on -- for the multi-strip FD
-    view this is the strip nearest the track's mean y; for a single-panel view
-    it just returns that panel; None skips the track. The collection view is
-    (beam z, drift x), so a track is plotted as (z, x) = (col2, col0). A high
-    zorder keeps the line above the hit image (call this AFTER drawing hits)."""
+    tracks is a list of (M,3) (x,y,z cm) point arrays (readh5.Event.tracks), one
+    per reco track. An array may contain NaN rows (a jump inside the track): plot
+    draws a gap there, and nanmean/nanmin ignore them for routing. ax_for(mean_y)
+    picks the Axes a track is drawn on -- for the multi-strip FD view this is the
+    strip nearest the track's mean y; for a single-panel view it just returns that
+    panel; None skips the track. The collection view is (beam z, drift x), so a
+    track is plotted as (z, x) = (col2, col0). A high zorder keeps the line above
+    the hit image (call this AFTER drawing hits)."""
     n = 0
     for seg in (tracks or []):
         seg = np.asarray(seg, dtype=float)
-        if seg.ndim != 2 or seg.shape[0] < 2 or seg.shape[1] < 3:
+        if seg.ndim != 2 or seg.shape[1] < 3:
             continue
-        ax = ax_for(float(np.mean(seg[:, 1])))
+        finite = seg[np.isfinite(seg[:, 1])]
+        if finite.shape[0] < 2:                 # need >=2 real points to draw
+            continue
+        ax = ax_for(float(np.nanmean(seg[:, 1])))
         if ax is None:
             continue
         ax.plot(seg[:, 2], seg[:, 0], color="white", lw=0.5, alpha=0.9,
@@ -1077,13 +1083,13 @@ def main():
                    help='with --tiled, overlay reco tracks (reco/tracks) as '
                         'white lines through each track\'s points, drawn over '
                         'the hits (default on; reco is present in data and MC)')
-    p.add_argument('--track-gap', type=float, default=50.0, metavar='CM',
+    p.add_argument('--track-gap', type=float, default=5.0, metavar='CM',
                    dest='track_gap',
                    help='break a reco-track polyline where the step between '
-                        'consecutive points exceeds CM (default 50): the -999 '
-                        'breaks miss some track endpoints, so without this one '
-                        'track runs into the next as a long spurious line. '
-                        'Lower it if separate tracks still join; 0 disables')
+                        'consecutive points exceeds CM (default 5). Points '
+                        'within a track are sub-cm apart, but pandora sometimes '
+                        'stores a point well off its neighbours; this stops a '
+                        'line being drawn across that gap. 0 disables')
     p.add_argument('-o', '--out', default=None, help='save image to this path')
     p.add_argument('--dpi', type=int, default=150,
                    help='output resolution for raster formats (default 150); '

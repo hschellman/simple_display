@@ -44,7 +44,7 @@ for ((event = 0; event < num; event++)); do
         echo "  no _event_${event}.h5.gz or .npy.gz under ${path} -- skipping"
         continue
     fi
-    python draw_wires.py -f "${src}" ${truthflag} --tiled --pixelsize=1 --log -o ${outdir}/${localname}_${event}_peak.png --all-apas --vmax 500 --dpi 300 --no-apa-labels  ${extra}
+    python draw_wires.py -f "${src}" ${truthflag} --tiled --pixelsize=1 --log -o ${outdir}/${localname}_${event}_peak.pdf --all-apas --vmax 500 --dpi 300 --no-apa-labels  ${extra}
 done
 
 # example is

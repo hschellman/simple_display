@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:30 UTC
 """
 Generator-level truth for the .npy event images.
 
@@ -55,6 +56,7 @@ PDG_NAMES = {
     111: "pi0", 211: "pi+", -211: "pi-", 221: "eta",
     113: "rho0", 213: "rho+", -213: "rho-", 223: "omega", 331: "etap", 333: "phi",
     321: "K+", -321: "K-", 311: "K0", -311: "K0bar", 130: "K0L", 310: "K0S",
+    323: "K*+", -323: "K*-", 313: "K*0", -313: "K*0bar",   # K*(892) vector mesons
     2212: "p", -2212: "pbar", 2112: "n", -2112: "nbar",
     12: "nu_e", -12: "nubar_e", 14: "nu_mu", -14: "nubar_mu",
     16: "nu_tau", -16: "nubar_tau", 15: "tau-", -15: "tau+",
@@ -80,6 +82,7 @@ PDG_TEX = {
     16: r"$\nu_\tau$", -16: r"$\bar{\nu}_\tau$",
     321: r"$K^+$", -321: r"$K^-$", 311: r"$K^0$", -311: r"$\bar{K}^0$",
     130: r"$K^0_L$", 310: r"$K^0_S$",
+    323: r"$K^{*+}$", -323: r"$K^{*-}$", 313: r"$K^{*0}$", -313: r"$\bar{K}^{*0}$",
     2212: r"$p$", -2212: r"$\bar{p}$", 2112: r"$n$", -2112: r"$\bar{n}$",
     12: r"$\nu_e$", -12: r"$\bar{\nu}_e$",
     14: r"$\nu_\mu$", -14: r"$\bar{\nu}_\mu$",

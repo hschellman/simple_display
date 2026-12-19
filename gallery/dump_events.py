@@ -184,9 +184,9 @@ if __name__ == '__main__':
                     
                     track_pts.append([pt.X(), pt.Y(), pt.Z()])
                     
-                    print("check track",i, j, counter, starts,[pt.X(), pt.Y(), pt.Z()])
+                    #print("check track",i, j, counter, starts,[pt.X(), pt.Y(), pt.Z()])
                     if (pt.X(),pt.Y(), pt.Z()) == (-999.,-999.,-999.):
-                        print ("hit empty point")
+                        #print ("hit empty point")
                         break
             make(tag_group,'starts', np.asarray(starts, dtype='int32'))   
             make(tag_group,'tracks', np.asarray(track_pts, dtype='float32').reshape(-1, 3))

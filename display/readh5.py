@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 22:57 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:16 UTC
 """
 Event input: ONE place that reads an event off disk and hands back its arrays in
 usable form, so the rest of the code (draw_wires.py, truth.py) only consumes --
@@ -72,30 +73,32 @@ def _gunzip_to_temp(path, suffix):
     return tmp
 
 
-def _split_on_jumps(seg, max_step_cm):
-    """Split a run of valid (x,y,z) points wherever the gap between consecutive
-    points is too large, returning a list of sub-runs each with >=2 points.
+def _nan_break_on_jumps(seg, max_step_cm):
+    """Return the SAME track with a row of NaNs inserted at every too-large step,
+    so it stays ONE track (one entry, one polyline) but isn't drawn across the
+    gap -- matplotlib lifts the pen at a NaN. This keeps the track COUNT honest
+    (one reco track in, one out) while hiding the jump lines.
 
-    A track's trajectory points are closely spaced; a big jump between adjacent
-    points means the dump ran one track's points into the next without a -999
-    break, so the run is cut there. The test is the squared step length
+    A track's trajectory points are closely spaced; a big step between adjacent
+    points (e.g. a pandora point stored 20-150 cm off its neighbours, a reco
+    artefact) is cut. The test is the squared step length
     (x-x')^2+(y-y')^2+(z-z')^2 vs max_step_cm^2 (no sqrt). max_step_cm None or
-    <=0 disables the split -> the run is returned whole."""
-    if len(seg) < 2:
-        return []
-    if max_step_cm is None or max_step_cm <= 0:
-        return [seg]
+    <=0 disables it -> the track is returned unchanged."""
+    seg = np.asarray(seg, dtype=float)
+    if len(seg) < 2 or max_step_cm is None or max_step_cm <= 0:
+        return seg
     d2 = np.sum(np.diff(seg, axis=0) ** 2, axis=1)       # squared step lengths
     cuts = np.nonzero(d2 > float(max_step_cm) ** 2)[0]   # break AFTER row k
     if cuts.size == 0:
-        return [seg]
-    out, start = [], 0
-    for k in list(cuts) + [len(seg) - 1]:
-        piece = seg[start:k + 1]
-        if len(piece) >= 2:
-            out.append(piece)
+        return seg
+    nan_row = np.full((1, seg.shape[1]), np.nan)
+    pieces, start = [], 0
+    for k in cuts:
+        pieces.append(seg[start:k + 1])
+        pieces.append(nan_row)          # pen-up between the two sides of the jump
         start = k + 1
-    return out
+    pieces.append(seg[start:])
+    return np.vstack(pieces)
 
 
 def run_event_from_name(path):
@@ -264,30 +267,58 @@ class Event:
             return None
 
     # ---- reco -------------------------------------------------------------
-    def tracks(self, max_step_cm=50.0):
-        """Reco `reco/tracks` as a list of (M,3) float arrays, one per track,
-        each a run of consecutive valid (x,y,z) cm points.
-
-        The dump concatenates every track's trajectory points into one flat
-        (N,3) array; invalid points carry the -999 sentinel (LArSoft kBogusD),
-        which also separates one track from the next (fixed-length -999 padding
-        in a track slot reads the same way). So any row holding a -999 is a
-        break, and each maximal run of >=2 valid rows between breaks is a track.
+    def tracks(self, max_step_cm=5.0):
+        """Reco `reco/tracks` as a list of (M,3) float arrays, ONE array per reco
+        track (so len() is the track count), each the track's (x,y,z) cm points.
         reco is present in DATA as well as MC. [] if there is no reco/tracks.
 
-        max_step_cm : second guard. The -999 breaks don't always land on the
-        true track endpoints (missed end points run one track's tail straight
-        into the next track's head), which draws a long spurious line between
-        two real tracks. Trajectory points WITHIN one track are closely spaced,
-        so any step whose length exceeds max_step_cm is treated as a break and
-        the run is cut there (the squared-distance test the caller asked for:
-        (x-x')^2+(y-y')^2+(z-z')^2 > max_step_cm^2). None or <=0 disables it."""
+        Each array may carry rows of NaN: a NaN marks a too-large step inside the
+        track (a pandora artefact -- a point stored 20-150 cm off its neighbours,
+        vs a sub-cm median step), so a drawer lifts the pen there instead of
+        ruling a line across the gap. The track stays ONE array either way, so the
+        count is unaffected; max_step_cm is the step threshold (None/<=0 keeps
+        every track whole). See _nan_break_on_jumps.
+
+        The dump concatenates every track's trajectory points into one flat
+        (N,3) array. Two layouts are handled:
+
+        - NEW (preferred): a sibling `reco/starts` gives the start row of each
+          track, so the boundaries are EXACT. Each track is
+          tracks[starts[k]:starts[k+1]] (the last runs to the end); a -999
+          terminator row (if present) is dropped, then the jump-NaN guard runs.
+
+        - OLD (fallback, no starts): invalid points carry the -999 sentinel
+          (LArSoft kBogusD) and are the ONLY break between tracks, which the
+          dump doesn't always place on the true endpoints. Each maximal run of
+          >=2 non-(-999) rows is one track, then the jump-NaN guard runs on it."""
         if self._tf is None or "reco/tracks" not in self._tf:
             return []
         pts = np.asarray(self._tf["reco/tracks"], dtype=float)
         if pts.ndim != 2 or pts.shape[0] == 0 or pts.shape[1] < 3:
             return []
         pts = pts[:, :3]
+
+        # NEW: explicit per-track boundaries -> exact track count. `starts` fixes
+        # where one track ENDS and the next begins, but the points WITHIN a single
+        # pandora track still sometimes jump (a stored trajectory point 20-150 cm
+        # off its neighbours, vs a sub-cm median step), which would draw a long
+        # line across the gap. So inside each track we still break the polyline on
+        # a step > max_step_cm (via _split_on_jumps) -- the track stays one track,
+        # it just isn't drawn across the hole. max_step_cm None/<=0 keeps it whole.
+        if "reco/starts" in self._tf:
+            starts = np.asarray(self._tf["reco/starts"]).ravel().astype(int)
+            starts = starts[(starts >= 0) & (starts < len(pts))]
+            if starts.size:
+                bounds = list(starts) + [len(pts)]
+                segs = []
+                for k in range(len(starts)):
+                    seg = pts[bounds[k]:bounds[k + 1]]
+                    good = seg[~np.any(seg <= -998.0, axis=1)]   # drop -999 terminator/invalid
+                    if len(good) >= 2:
+                        segs.append(_nan_break_on_jumps(good, max_step_cm))
+                return segs
+
+        # OLD fallback: split on -999 sentinels + big jumps.
         bad = np.any(pts <= -998.0, axis=1)   # -999 sentinel in any coordinate
         segs, i, n = [], 0, len(pts)
         while i < n:
@@ -298,7 +329,7 @@ class Event:
             while j < n and not bad[j]:
                 j += 1
             if j - i >= 2:
-                segs.extend(_split_on_jumps(pts[i:j], max_step_cm))
+                segs.append(_nan_break_on_jumps(pts[i:j], max_step_cm))
             i = j
         return segs
 
