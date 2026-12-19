@@ -1,6 +1,6 @@
 import os
 from utils import handle_header, provide_list
-from classes import trackv, showerv, trackv, wirev, mctruthv, mcpartv
+from classes import trackv, showerv, wirev, mctruthv, mcpartv
 from ROOT import vector, string
 from ROOT.gallery import Event
 from ROOT.art import InputTag
@@ -9,7 +9,11 @@ import numpy as np
 import cppyy
 import h5py as h5
 import json
-from metacat.webapi import MetaCatClient 
+
+try:
+    from metacat.webapi import MetaCatClient 
+except cppyy.gbl.std.exception:
+    print ("could not import metacat, just continuing without")
 
 
 DEBUG=False # turn this on to debug structure
@@ -57,14 +61,20 @@ if __name__ == '__main__':
     provide_list(trackv, showerv)
     provide_list(mctruthv)
     provide_list(mcpartv)
+    provide_list(wirev)
 
     ev = Event(vector(string)(1, args.i))
 
     try:
         get_showers = ev.getValidHandle[showerv]
+        get_tracks = ev.getValidHandle[trackv]
+        get_wires = ev.getValidHandle[wirev]
+        get_mctruth = ev.getValidHandle[mctruthv]
+        get_mcpart = ev.getValidHandle[mcpartv]
     except cppyy.gbl.std.exception:
-        print ("could not find showers")
-        get_showers = None
+        print ("could not get handles to gallery objects")
+    
+    # grab metadata if possible
 
     try:
         md = getMeta(args.namespace,args.i)
@@ -102,29 +112,29 @@ if __name__ == '__main__':
             #     print ("could not find showers")
             #     get_showers = None
 
-            try:
-                get_wires = ev.getValidHandle[wirev]
-            except cppyy.gbl.std.exception:
-                print ("could not find wires")
-                get_wires = None
+            # try:
+            #     get_wires = ev.getValidHandle[wirev]
+            # except cppyy.gbl.std.exception:
+            #     print ("could not find wires")
+            #     get_wires = None
             
-            try:    
-                get_tracks = ev.getValidHandle[trackv]
-            except cppyy.gbl.std.exception:
-                print ("could not find tracks")
-                get_tracks = None
+            # try:    
+            #     get_tracks = ev.getValidHandle[trackv]
+            # except cppyy.gbl.std.exception:
+            #     print ("could not find tracks")
+            #     get_tracks = None
 
-            try:
-                get_mctruth = ev.getValidHandle[mctruthv]
-            except cppyy.gbl.std.exception:
-                print ("could not find mctruths")
-                get_mctruth = None
+            # try:
+            #     get_mctruth = ev.getValidHandle[mctruthv]
+            # except cppyy.gbl.std.exception:
+            #     print ("could not find mctruths")
+            #     get_mctruth = None
 
-            try:
-                get_mcpart = ev.getValidHandle[mcpartv]
-            except cppyy.gbl.std.exception:
-                print ("could not find mcparts")
-                get_mcpart = None 
+            # try:
+            #     get_mcpart = ev.getValidHandle[mcpartv]
+            # except cppyy.gbl.std.exception:
+            #     print ("could not find mcparts")
+            #     get_mcpart = None 
 
 
             tag_group = f.create_group(header+'info')
@@ -258,12 +268,12 @@ if __name__ == '__main__':
                 output = {}
                 if (not DEBUG):
                     for n, wire in enumerate(wires.product()):
-                        print(f'{n}/{len(wires.product())}', end='\r')
+                        #print(f'{n}/{len(wires.product())}', end='\r')
                         signals = wire.Signal()
                         output[wire.Channel()] = np.frombuffer(
                             signals.data(), dtype=np.float32, count=signals.size()
                         ).copy()
-                    print("got some wires")
+                    
                 else:
                     output = []
                 make(tag_group,'wires',np.asarray([output[k] for k in sorted(output)],dtype='float32'))
