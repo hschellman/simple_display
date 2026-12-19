@@ -15,4 +15,4 @@ fi
 oname=$(basename -- "$input" .root)
 echo "output will be ${oname}_event_index"    
 echo "Dumping # events $event from $input to ${oname}_${num}.h5 "
-python dump_many.py -i $input -e $num -o ${oname}_event_${num}.h5 --config='fardet-hd-mc'
+python dump_many.py -i $input -e $num -o ${oname}_${num}.h5 --config='fardet-hd-mc'

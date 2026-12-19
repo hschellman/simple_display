@@ -1,3 +1,4 @@
+import os
 from utils import handle_header, provide_list
 from classes import trackv, showerv, trackv, wirev, mctruthv, mcpartv
 from ROOT import vector, string
@@ -7,8 +8,17 @@ from argparse import ArgumentParser as ap
 import numpy as np
 import cppyy
 import h5py as h5
+import json
+from metacat.webapi import MetaCatClient 
+
 
 DEBUG=False # turn this on to debug structure
+
+def getMeta(namespace,filepath):
+    metacat = MetaCatClient(os.getenv("METACAT_SERVER_URL"))
+    filename = os.path.basename(filepath)
+    md = metacat.get_file(name=filename, namespace=namespace,  with_metadata=True, with_provenance=True, with_datasets=True)
+    return md
 
 def make(tag_group,name, data):
         #A chunk can't be bigger than an empty dataset, and there's
@@ -31,15 +41,17 @@ if __name__ == '__main__':
     parser.add_argument('--shower_tag', type=str, default='pandoraShower')
     parser.add_argument('--config', type=str, default='fardet-hd-mc',
                         help="[fardet-hd-mc],pd-hd-data")
-    
+    parser.add_argument('--namespace', type=str, default='fardet-hd', help='namespace for metadata')
 
     args = parser.parse_args()
     if args.config == "fardet-hd-mc":
         args.mc_tag = 'generator'
         args.wire_tag = 'tpcrawdecoder:gauss'
+        args.namespace = 'fardet-hd'
 
     if args.config == 'pdhd-data':
         args.wire_tag = 'wclsdatahd:gauss'
+        args.namespace = 'hd-protodune-det-reco'
 
     handle_header()
     provide_list(trackv, showerv)
@@ -47,22 +59,48 @@ if __name__ == '__main__':
     provide_list(mcpartv)
 
     ev = Event(vector(string)(1, args.i))
+
+    try:
+        get_showers = ev.getValidHandle[showerv]
+    except cppyy.gbl.std.exception:
+        print ("could not find showers")
+        get_showers = None
+
+    try:
+        md = getMeta(args.namespace,args.i)
+    except cppyy.gbl.std.exception:
+        print ("could not find file metadata")
+        md = {}
+        
+    print ("metadata",json.dumps(md, indent=4))
+
+    # loop over events
     evcount = args.e
     count = 0
+    eventmap = []
+    # read/write
     with h5.File(args.o, 'w') as f:
+        if count == 0:
+            file_info = f.create_group("file_info")
+            mdstring = json.dumps(md)
+            print ("mdstring",mdstring)
+            ds = file_info.create_dataset('metadata',  dtype=h5.string_dtype(), data=mdstring)
+
         while (not ev.atEnd() and (count < evcount or evcount == 0)) :
             ev.goToEntry(count)
             count +=1
             aux = ev.eventAuxiliary()
             run, subrun, event, time = aux.run(), aux.subRun(), aux.event(), aux.time().value()/1e9
             print(f"Dumping run {run}, subrun {subrun}, event {event}, time {time}")
+            
             header = f"{run:010d}/{event:010d}/"
-            print ("header",header)
-            try:
-                get_showers = ev.getValidHandle[showerv]
-            except cppyy.gbl.std.exception:
-                print ("could not find showers")
-                get_showers = None
+            eventmap.append([run,subrun,event])
+            print ("event header",header)
+            # try:
+            #     get_showers = ev.getValidHandle[showerv]
+            # except cppyy.gbl.std.exception:
+            #     print ("could not find showers")
+            #     get_showers = None
 
             try:
                 get_wires = ev.getValidHandle[wirev]
@@ -216,7 +254,7 @@ if __name__ == '__main__':
             try:
                 wire_output = []
                 wires = get_wires(InputTag(args.wire_tag))
-                print ("test",enumerate(wires.product()))
+                #print ("test",enumerate(wires.product()))
                 output = {}
                 if (not DEBUG):
                     for n, wire in enumerate(wires.product()):
@@ -231,4 +269,7 @@ if __name__ == '__main__':
                 make(tag_group,'wires',np.asarray([output[k] for k in sorted(output)],dtype='float32'))
             except cppyy.gbl.std.exception:
                 print ("no wires found") 
-            
+            # end of event loop
+        file_info.create_dataset('eventlist',data=eventmap,shape=(count,3),dtype='int64',)
+        # end of file write
+
