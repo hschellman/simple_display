@@ -53,7 +53,7 @@ if __name__ == '__main__':
         args.wire_tag = 'tpcrawdecoder:gauss'
         args.namespace = 'fardet-hd'
 
-    if args.config == 'pdhd-data':
+    if args.config == 'pd-hd-data':
         args.wire_tag = 'wclsdatahd:gauss'
         args.namespace = 'hd-protodune-det-reco'
 

@@ -14,11 +14,6 @@ fi
 # make the output name
 oname=$(basename -- "$input" .root)
 echo "output will be ${oname}_event_index"
-for event_index in $(seq 0 $num); do
-    event=$((event_index + 0))
-    #event = ${event_index}
-    echo "Dumping event $event from $input to ${oname}_event_${event}.h5 "
-    #python dump_mcinfo.py -i $input -e $event -o ${oname}_truth_${event}.h5 --tag=generator
-    python dump_events.py -i $input -e $event -o ${oname}_event_${event}.h5 --config=pd-hd-data
-    gzip ${oname}_event_${event}.h5
-done
+echo "Dumping $num events from $input to ${oname}_${num}.h5 "
+python dump_many.py -i $input -e $num -o ${oname}_${num}.h5 --config='pd-hd-data'
+
