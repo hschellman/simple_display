@@ -172,10 +172,23 @@ if __name__ == '__main__':
         try:
             track_pts = []
             tracks = get_tracks(InputTag(args.track_tag))
+            starts = []
+            counter = -1 
             for i, track in enumerate(tracks.product()):
                 for j in range(track.NumberTrajectoryPoints()):
+                    counter += 1
+                    if j == 0:
+                        starts.append(counter)
+                    
                     pt = track.TrajectoryPoint(j).position
+                    
                     track_pts.append([pt.X(), pt.Y(), pt.Z()])
+                    
+                    print("check track",i, j, counter, starts,[pt.X(), pt.Y(), pt.Z()])
+                    if (pt.X(),pt.Y(), pt.Z()) == (-999.,-999.,-999.):
+                        print ("hit empty point")
+                        break
+            make(tag_group,'starts', np.asarray(starts, dtype='int32'))   
             make(tag_group,'tracks', np.asarray(track_pts, dtype='float32').reshape(-1, 3))
         except cppyy.gbl.std.exception:
             print ("no tracks found") 
