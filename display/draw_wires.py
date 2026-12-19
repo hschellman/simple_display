@@ -7,6 +7,7 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 18:00 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:22 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:42 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 23:41 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -220,6 +221,24 @@ def _peak_index(sub, win_rows=1, win_cols=1):
     mean = total / ((r1 - r0) * (c1 - c0))     # clamped window, so edges stay fair
     iw, it = np.unravel_index(int(np.argmax(mean)), mean.shape)
     return iw, it, float(mean[iw, it])
+
+
+def _clamp_window(center, half, lo, hi):
+    """Centre a 2*half-wide window on `center`, but slide it so it stays fully inside
+    the detector extent [lo, hi] -- so a --peak crop near an edge sits flush against
+    it instead of showing blank space past the detector. If the window is wider than
+    the extent, return the whole extent. Returns (a, b) with a < b."""
+    if hi < lo:
+        lo, hi = hi, lo
+    width = 2.0 * half
+    if width >= (hi - lo):
+        return lo, hi
+    a, b = center - half, center + half
+    if a < lo:
+        a, b = lo, lo + width            # scootch right off the low edge
+    elif b > hi:
+        a, b = hi - width, hi            # scootch left off the high edge
+    return a, b
 
 
 def _peak_win_pixels(peak_win_cm, pixelsize, pitch, tick_cm):
@@ -709,8 +728,10 @@ def _draw_tiled_pdhd(data, t0=0, t1=None, vmin=-2.5, vmax=10.0, cmap='jet',
 
     if peak_cm and peak["z"] is not None:
         h = peak_cm / 2.0
-        ax.set_xlim(peak["z"] - h, peak["z"] + h)
-        ax.set_ylim(peak["x"] - h, peak["x"] + h)
+        # slide the full peak_cm window inside the detector so an edge event sits
+        # flush against the boundary rather than leaving blank space past it.
+        ax.set_xlim(*_clamp_window(peak["z"], h, *frame["z_view"]))
+        ax.set_ylim(*_clamp_window(peak["x"], h, *frame["x_view"]))
     else:
         ax.set_xlim(*frame["z_view"])
         ax.set_ylim(*frame["x_view"])
@@ -942,8 +963,10 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     equal = False
     if peak_cm and peak["z"] is not None:
         h = peak_cm / 2.0
-        xlim = (peak["z"] - h, peak["z"] + h)
-        ylim = (peak["d"] - h, peak["d"] + h)
+        # keep the full peak_cm window but slide it inside the detector so an edge
+        # event sits flush against the boundary (no blank margin past the detector).
+        xlim = _clamp_window(peak["z"], h, *gp["z"])
+        ylim = _clamp_window(peak["d"], h, *gp["x"])
         equal = True
     elif explicit_apas:
         # crop z to just the requested APAs' span (no blank margins) and use
