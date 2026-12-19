@@ -3,6 +3,7 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 17:31 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 18:00 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:30 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 23:53 UTC
 # Draw many events from a multi-event .h5 in ONE draw_wires.py run (it loops
 # --first..--last itself). Default: one png per event in png/. With --onepdf:
 # all events in ONE multi-page pdf (one event per page) in pdf/.
@@ -10,10 +11,16 @@ path=$1
 num=$2
 if [ -z "$num" ]; then
   echo "Usage: $0 <path> <num> [--onepdf] [extra draw_wires flags]"
+  echo "  <path>    a multi-event .h5 file."
+  echo "  <num>     NUMBER of events to draw, not an index: draws events"
+  echo "            0..<num>-1 (so 10 means the first 10 events, 0..9)."
   echo "  --onepdf  combine every event into ONE multi-page PDF (pdf/name.pdf,"
   echo "            one event per page) instead of a png per event (png/name_i.png)."
-  echo "  e.g. add --show_int to also list the intermediate (parenthesised)"
-  echo "  particles, or --show_genie for partons/pseudo too (default: off)."
+  echo "  Everything after <num> is passed straight through to draw_wires.py, e.g."
+  echo "    --peak=400    crop each event to a 400 cm window around the peak region"
+  echo "    --show_int    also list the intermediate (parenthesised) particles"
+  echo "    --show_genie  with --show_int, add partons/pseudo too (default: off)"
+  echo "  e.g.  $0 \$THEFILE 10 --peak=400   # first 10 events, 400 cm peak crop"
   exit 1
 fi
 # Pull --onepdf out of the pass-through args (it is handled here AND forwarded to
@@ -61,6 +68,10 @@ else
 fi
 
 
-# example is
+# example:
 # export THEFILE=/Volumes/DUNE_data/atmos/atmnu_max_weighted_randompolicy_dune10kt_1x2x6_74574126_693_20231208T025614Z_gen_g4_detsim_hitreco_20260611T202809Z_reco2_event_100.h5
 # ./drawmany.sh $THEFILE 10 --peak=400
+#   NB: the "10" is the NUMBER of events (draws the first 10, indices 0..9), NOT
+#   an event index or a page number. "--peak=400" is not understood by this
+#   script -- it is passed straight through to draw_wires.py (crop to a 400 cm
+#   window around the peak charge region). Any draw_wires.py flag works there.

@@ -1,5 +1,13 @@
 #!/bin/bash
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 17:31 UTC
+# --- DEPRECATION NOTICE (single-event-per-file driver) ----------------------
+echo >&2 "------------------------------------------------------------------"
+echo >&2 "DEPRECATED: $(basename "$0") uses the OLD one-event-per-file format."
+echo >&2 "  Prefer a multi-event .h5:  ./drawmany.sh <file.h5> <num>, or"
+echo >&2 "  draw_wires.py -f <file.h5> --first I --last J  (loop in one run)."
+echo >&2 "  It still runs for now, but will be removed."
+echo >&2 "------------------------------------------------------------------"
 path=$1
 num=$2
 if [ -z "$num" ]; then
