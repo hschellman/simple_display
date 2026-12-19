@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 22:57 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -1076,6 +1077,13 @@ def main():
                    help='with --tiled, overlay reco tracks (reco/tracks) as '
                         'white lines through each track\'s points, drawn over '
                         'the hits (default on; reco is present in data and MC)')
+    p.add_argument('--track-gap', type=float, default=50.0, metavar='CM',
+                   dest='track_gap',
+                   help='break a reco-track polyline where the step between '
+                        'consecutive points exceeds CM (default 50): the -999 '
+                        'breaks miss some track endpoints, so without this one '
+                        'track runs into the next as a long spurious line. '
+                        'Lower it if separate tracks still join; 0 disables')
     p.add_argument('-o', '--out', default=None, help='save image to this path')
     p.add_argument('--dpi', type=int, default=150,
                    help='output resolution for raster formats (default 150); '
@@ -1095,7 +1103,7 @@ def main():
     print("loaded {}  shape={}  dtype={}".format(args.file, data.shape, data.dtype))
     rinfo = ev.run_event                       # info/info -> generator/info -> name
     # Reco tracks (present in DATA and MC) to overlay, unless --tracks off.
-    trk_segs = ev.tracks() if args.tracks == "on" else None
+    trk_segs = ev.tracks(max_step_cm=args.track_gap) if args.tracks == "on" else None
     if trk_segs:
         print("reco: {} track(s) to overlay".format(len(trk_segs)))
 

@@ -1,5 +1,7 @@
 #!/usr/bin/env python
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 04:01 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 23:14 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 23:57 UTC
 """
 
 WARNING - 12-16-26 changed the z gap to 0 cm as it makes the interaction vertex line up with hits
@@ -69,15 +71,12 @@ CAVEATS (read before trusting positions):
 
 import numpy as np
 
-# ---- exact channel layout -------------------------------------------------
-CHANS_PER_APA = 2560
-N_APA = 12
-# detector_channel ranges per view within one APA
-APA_VIEWS = {
-    "U": (0, 800),      # induction
-    "V": (800, 1600),   # induction
-    "X": (1600, 2560),  # collection (labeled 'X', not 'Z', in this data)
-}
+# All geometry / timing PARAMETERS live in geom_params.py (one place to retune).
+# `import *` binds every one of them here as a bare name, so geometry.py's maths
+# and every `geom.<CONST>` caller keep working unchanged. dump() is re-exported
+# too, so geom.dump() prints the active values; see geom_params.__all__ for the
+# full list. PDHD_X_OFFSET_CM is env-overridable (see geom_params).
+from geom_params import *          # noqa: F401,F403  (re-export all parameters)
 
 # ---- APA placement -----------------------------------------------------------
 # apa = 2*z_column + y_row ; z_column = apa//2 (0..5), y_row = apa%2 (0=-y,1=+y)
@@ -94,13 +93,8 @@ APA_VIEWS = {
 # name (e.g. dune10kt_1x2x6) means 1 (x) x B (y rows) x C (z columns) APAs, and
 # n_apa = channels/2560 = B*C. The SAME physical APA / drift cell is shared by
 # every grid, so the real-space extents ("x","y","z") and APA centres are NOT
-# measured per sample -- they are derived once from the TDR constants below (see
-# _grid_extents / _z_centers / _y_centers) and filled in after those are defined.
-GRIDS = {
-    "1x2x6": {"n_apa": 12, "n_yrow": 2, "n_zcol": 6},
-    "1x2x2": {"n_apa": 4,  "n_yrow": 2, "n_zcol": 2},
-}
-DEFAULT_GRID = "1x2x6"
+# measured per sample -- they are derived once from the TDR constants (see
+# _grid_extents / _z_centers / _y_centers). GRIDS / DEFAULT_GRID: see geom_params.
 
 
 def grid_from_filename(path):
@@ -117,59 +111,15 @@ def grid_params(grid_or_path):
     return GRIDS.get(key, GRIDS[DEFAULT_GRID])
 
 # ---- DUNE geometry / timing constants --------------------------------------
-# These are the official online-pointing-utils parameters (parameters/*.dat,
-# read there via GET_PARAM_DOUBLE), so x/z here match that code's
-# Backtracking.cpp calculate_position() rather than a free fit.
-#   timing.time_tick_cm          = 0.082   cm per time tick (drift conversion)
-#   geometry.apa_width_cm        = 4.7     APA plane thickness in drift (x)
-#   geometry.wire_pitch_collection_cm = 0.479  collection wire pitch (in-plane)
-#   geometry.APA_ACTIVE_LENGTH_cm       = 230.0   APA extent along z
-TIME_TICK_CM = 0.082              # cm per 'time'/tick (drift distance per tick)
-APA_WIDTH_CM = 4.7                # APA thickness along x; half-width offsets |x|
-WIRE_PITCH_COLLECTION_CM = 0.479  # collection wire pitch (=230/480; TDR: 4.8 mm)
-APA_ACTIVE_LENGTH_CM = 230.0             # APA ACTIVE extent along z (TDR active width)
-APA_ACTIVE_HEIGHT_CM = 598.4             # APA ACTIVE extent along y (TDR active height)
-#
-# Authoritative APA design parameters, DUNE TDR Vol.4 Table 2.3 + its figures
-# (iopscience 10.1088/1748-0221/15/08/T08010, see docs/APAspec.md). The physical
-# footprint includes the frame (> active); the inter-APA gaps differ in z vs y,
-# so APA centre-to-centre pitch is (physical size + gap) per axis.
-WIRE_PITCH_INDUCTION_CM = 0.47    # U,V wire pitch (TDR 4.7 mm)
-WIRE_PLANE_SPACING_CM = 0.48      # spacing between wire planes (TDR 4.8 mm)
-APA_PHYS_LENGTH_CM = 231.6        # physical width along z, incl. frame (TDR 2.316 m)
-APA_PHYS_HEIGHT_CM = 634.0        # physical height along y, incl. frame (TDR 6.34 m)
-#APA_GAP_Z_CM = 2.9                # horizontal gap between APAs along z (TDR 0.029 m)
-APA_GAP_Z_CM = 0          # plots show offset and look more reasonable with this. 
-
-APA_GAP_Y_CM = 3.4                # vertical gap between stacked APAs along y (TDR 0.034 m)
-OFFSET_BETWEEN_APA_CM = APA_GAP_Z_CM   # deprecated alias -> APA_GAP_Z_CM
-# Drift (x): max drift distance; the anode/APA plane sits at x~0 and charge drifts
-# to the cathode, so in this code's |x| = drift + APA_WIDTH_CM/2 convention the
-# cathode is at X_CATHODE_CM. Shared by EVERY geometry (FD grids and PDHD), so the
-# PDHD anode walls track it too. (TDR nominal is 3.5 m; set to 3.6 m here.)
-DRIFT_LENGTH_CM = 360.0           # max drift distance (3.6 m)
-X_CATHODE_CM = DRIFT_LENGTH_CM + APA_WIDTH_CM / 2.0   # 362.35 cm; |x| at cathode
-#
-# x is SIGNED: it spans both drift volumes (cathodes at +-x, APA plane at x~0).
-# calculate_position() sets |x| = time * TIME_TICK_CM + APA_WIDTH_CM/2 (drift
-# distance plus half the APA thickness) -- the collection wire does NOT set x,
-# it sets the in-plane z coordinate. The sign comes from which drift volume the
-# charge is in. The collection (X) channel half encodes that sign cleanly
-# (verified against this file's true particle_x):
-#     det_chan in [1600, 2080) -> -x volume (mean x ~ -165, ~0% positive)
-#     det_chan in [2080, 2560) -> +x volume (mean x ~ +165, ~92% positive)
-# so sign(x) = +1 if det_chan >= X_CH_MID else -1.  (Note: Backtracking.cpp's
-# literal boundary is induction*2+collection = 2560, i.e. always -1, which looks
-# like a bug; the data-confirmed split 2080 = induction*2 + collection/2 is the
-# per-face boundary used here.)  Induction (U, V) wires WRAP AROUND both APA
-# faces, so one channel reads both drift volumes and its x sign is ambiguous
-# (half-split mean x only ~ +-26); for U/V the caller must supply drift_sign.
-X_CH_MID = 2080.0                 # collection det_chan at the drift-volume boundary
-
-# Back-compat aliases (older callers used a velocity * tick form; keep them
-# consistent with TIME_TICK_CM so drift_distance_cm is unchanged in value).
-TICK_US = 0.5                     # nominal sample period of 'time'/tick
-DRIFT_V_CM_PER_US = TIME_TICK_CM / TICK_US  # => 0.164 cm/us, matching 0.082/tick
+# All in geom_params.py now (TIME_TICK_CM, APA_WIDTH_CM, WIRE_PITCH_*, APA_*,
+# DRIFT_LENGTH_CM, X_CATHODE_CM, X_CH_MID, TICK_US, DRIFT_V_CM_PER_US, ...),
+# imported via `from geom_params import *` above. Logic note kept here because the
+# detchan_to_* functions below rely on it: x is SIGNED across both drift volumes
+# (cathodes at +-X_CATHODE_CM, APA plane at x~0); |x| = time*TIME_TICK_CM +
+# APA_WIDTH_CM/2, and the collection (X) channel half encodes the sign --
+#     det_chan in [1600, 2080) -> -x volume ;  [2080, 2560) -> +x volume
+# so sign(x) = +1 if det_chan >= X_CH_MID else -1. Induction (U, V) wires wrap
+# around both faces, so their x sign is ambiguous -- the caller supplies drift_sign.
 
 
 # ---- TDR-derived APA placement (shared by every grid) ------------------------
@@ -368,9 +318,8 @@ def apa_grid_lines(grid_or_path=DEFAULT_GRID):
 # +-PDHD_X_VIEW_CM (walls +-360 + margin), dropping the wall-facing ghosts; the
 # charge is still drawn, so raise PDHD_X_VIEW_CM (e.g. 2*DRIFT_LENGTH_CM = 720) to
 # see both faces for a mapping check. See docs/PDHD-geometry.md (author's mapping).
-PDHD_N_APA = 4
-PDHD_WALL_X_CM = DRIFT_LENGTH_CM        # |x| of each anode wall (= drift); cathode at x=0
-PDHD_X_VIEW_CM = PDHD_WALL_X_CM + 40.0  # view half-width: walls +-360 + 40 cm margin
+# PDHD params (PDHD_N_APA, PDHD_WALL_X_CM, PDHD_X_OFFSET_CM, PDHD_X_VIEW_CM) live
+# in geom_params.py; PDHD_X_OFFSET_CM (cathode x) is env-overridable there.
 
 
 def resolve_geom_kind(geom=None, path=None):
@@ -390,7 +339,8 @@ def pdhd_apa_place(apa):
     a = int(apa)
     z_slab, wall = a // 2, a % 2
     z_edge = z_slab * APA_ACTIVE_LENGTH_CM
-    x_wall = -PDHD_WALL_X_CM if wall == 0 else PDHD_WALL_X_CM
+    # wall x measured from the cathode (PDHD_X_OFFSET_CM): -x wall below it, +x above
+    x_wall = PDHD_X_OFFSET_CM + (-PDHD_WALL_X_CM if wall == 0 else PDHD_WALL_X_CM)
     return z_slab, wall, z_edge, x_wall
 
 
@@ -428,9 +378,11 @@ def tiled_frame(kind, grid, n_apa):
             "panel_order": [0],
             "panel_center": {0: 0.0},
             "panel_label": lambda p, c: "drift x (cm)",
-            "hlines": [(0.0, "cathode"),
-                       (-PDHD_WALL_X_CM, "wall"), (PDHD_WALL_X_CM, "wall")],
-            "x_view": (-PDHD_X_VIEW_CM, PDHD_X_VIEW_CM),
+            "hlines": [(PDHD_X_OFFSET_CM, "cathode"),
+                       (PDHD_X_OFFSET_CM - PDHD_WALL_X_CM, "wall"),
+                       (PDHD_X_OFFSET_CM + PDHD_WALL_X_CM, "wall")],
+            "x_view": (PDHD_X_OFFSET_CM - PDHD_X_VIEW_CM,
+                       PDHD_X_OFFSET_CM + PDHD_X_VIEW_CM),
             "z_view": (0.0, n_slab * APA_ACTIVE_LENGTH_CM),
             "single_panel": True,
         }

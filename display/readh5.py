@@ -1,5 +1,6 @@
 #!/usr/bin/env python
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 20:42 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-18 at 22:57 UTC
 """
 Event input: ONE place that reads an event off disk and hands back its arrays in
 usable form, so the rest of the code (draw_wires.py, truth.py) only consumes --
@@ -69,6 +70,32 @@ def _gunzip_to_temp(path, suffix):
     with gzip.open(path, "rb") as src, open(tmp, "wb") as dst:
         shutil.copyfileobj(src, dst, length=1 << 22)
     return tmp
+
+
+def _split_on_jumps(seg, max_step_cm):
+    """Split a run of valid (x,y,z) points wherever the gap between consecutive
+    points is too large, returning a list of sub-runs each with >=2 points.
+
+    A track's trajectory points are closely spaced; a big jump between adjacent
+    points means the dump ran one track's points into the next without a -999
+    break, so the run is cut there. The test is the squared step length
+    (x-x')^2+(y-y')^2+(z-z')^2 vs max_step_cm^2 (no sqrt). max_step_cm None or
+    <=0 disables the split -> the run is returned whole."""
+    if len(seg) < 2:
+        return []
+    if max_step_cm is None or max_step_cm <= 0:
+        return [seg]
+    d2 = np.sum(np.diff(seg, axis=0) ** 2, axis=1)       # squared step lengths
+    cuts = np.nonzero(d2 > float(max_step_cm) ** 2)[0]   # break AFTER row k
+    if cuts.size == 0:
+        return [seg]
+    out, start = [], 0
+    for k in list(cuts) + [len(seg) - 1]:
+        piece = seg[start:k + 1]
+        if len(piece) >= 2:
+            out.append(piece)
+        start = k + 1
+    return out
 
 
 def run_event_from_name(path):
@@ -237,7 +264,7 @@ class Event:
             return None
 
     # ---- reco -------------------------------------------------------------
-    def tracks(self):
+    def tracks(self, max_step_cm=50.0):
         """Reco `reco/tracks` as a list of (M,3) float arrays, one per track,
         each a run of consecutive valid (x,y,z) cm points.
 
@@ -246,7 +273,15 @@ class Event:
         which also separates one track from the next (fixed-length -999 padding
         in a track slot reads the same way). So any row holding a -999 is a
         break, and each maximal run of >=2 valid rows between breaks is a track.
-        reco is present in DATA as well as MC. [] if there is no reco/tracks."""
+        reco is present in DATA as well as MC. [] if there is no reco/tracks.
+
+        max_step_cm : second guard. The -999 breaks don't always land on the
+        true track endpoints (missed end points run one track's tail straight
+        into the next track's head), which draws a long spurious line between
+        two real tracks. Trajectory points WITHIN one track are closely spaced,
+        so any step whose length exceeds max_step_cm is treated as a break and
+        the run is cut there (the squared-distance test the caller asked for:
+        (x-x')^2+(y-y')^2+(z-z')^2 > max_step_cm^2). None or <=0 disables it."""
         if self._tf is None or "reco/tracks" not in self._tf:
             return []
         pts = np.asarray(self._tf["reco/tracks"], dtype=float)
@@ -263,7 +298,7 @@ class Event:
             while j < n and not bad[j]:
                 j += 1
             if j - i >= 2:
-                segs.append(pts[i:j])
+                segs.extend(_split_on_jumps(pts[i:j], max_step_cm))
             i = j
         return segs
 

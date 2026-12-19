@@ -37,11 +37,11 @@ Each APA has collection plane wires going from
 ### First pass at "z" calculation
 
 ```
-       z1 = APAedgeZ + (Channel%2560 - 1600) * wire_pitch
-       z2 = APAedgeZ + (Channel%2560 - 2080) * wire_pitch
+       z1 = APAedgeZ + (Channel%2560 - 1600) * wire_pitch 
+       z2 = APAedgeZ + (Channel%2560 - 2080) * wire_pitch (channels 2080-2559)
 
-       x1 = APAcenterX - (time)*cm/tick
-       x2 = APAcenterX + (time)*cm/tick
+       x1 = APAcenterX - (time)*cm/tick   (channels 1600-2079)
+       x2 = APAcenterX + (time)*cm/tic  (channels 2080-2559)
 ```
        If the cathode is at zero in X and the upstream edge is z = 0
 
