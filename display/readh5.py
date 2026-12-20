@@ -4,6 +4,7 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:16 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 01:40 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:22 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 20:52 UTC
 """
 Event input: ONE place that reads an event off disk and hands back its arrays in
 usable form, so the rest of the code (draw_wires.py, truth.py) only consumes --
@@ -482,12 +483,23 @@ class Event:
         self._run_event = d
         return d
 
+    # Generator-group names to read truth from, in order. 'generator' is the usual
+    # single-generator group (atmnu/beam files); 'marley' is the supernova-neutrino
+    # signal group in prodmarley SNB files (same schema), which sit alongside many
+    # radiological-background generator groups -- we surface the SIGNAL interaction.
+    _GEN_GROUPS = ("generator", "marley")
+
     # ---- MC truth groups (raw arrays; truth.py interprets) ------------------
     def generator(self):
-        """Raw `generator` group as a dict (pdg, momenta (n,4), positions (n,4),
-        processes [list of str], trackids, origins [raveled]), or None if there
-        is no readable generator group (raw data, or a .npy with no truth)."""
-        g = self._group(self._tf, "generator")
+        """Raw generator-level group as a dict (pdg, momenta (n,4), positions
+        (n,4), processes [list of str], trackids, origins [raveled]), or None if
+        there is no readable one. Tries `generator` then `marley` (the SN-signal
+        group in prodmarley files); the radiological backgrounds are not read."""
+        g = None
+        for name in self._GEN_GROUPS:
+            g = self._group(self._tf, name)
+            if g is not None:
+                break
         if g is None:
             return None
         try:
@@ -503,6 +515,15 @@ class Event:
             )
         except (KeyError, TypeError, ValueError):
             return None
+
+    @property
+    def generator_name(self):
+        """Name of the generator group truth is read from ('generator', or
+        'marley' for prodmarley SNB signal), or None if the event has none."""
+        for name in self._GEN_GROUPS:
+            if self._group(self._tf, name) is not None:
+                return name
+        return None
 
     def largeant(self):
         """Raw `largeant` (Geant4) group as a dict (PDGs, momenta (n,4), mothers,

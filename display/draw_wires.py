@@ -10,6 +10,12 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 23:41 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 00:36 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 15:56 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 20:52 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 20:57 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 21:08 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 21:05 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 21:10 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 21:14 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -241,6 +247,21 @@ def _clamp_window(center, half, lo, hi):
     elif b > hi:
         a, b = hi - width, hi            # scootch left off the high edge
     return a, b
+
+
+def _draw_vertex_marker(ax, z, x, style):
+    """Mark a truth vertex at (z, x) on ax with `style`: 'circle' (default; a faint
+    open ring ~20 px across, centre clear so the start stays visible), 'plus' (a
+    small semi-transparent +, flags the spot but lets the charge under it show), or
+    'none'."""
+    if style == "none":
+        return
+    if style == "circle":
+        ax.plot(z, x, marker="o", mfc="none", mec="white",
+                ms=14, mew=0.8, alpha=0.3, zorder=10, linestyle="None")
+    else:                                              # 'plus' (default)
+        ax.plot(z, x, marker="+", color="white", ms=1.75, mew=0.5, zorder=10,
+                alpha=0.5)
 
 
 def _peak_win_pixels(peak_win_cm, pixelsize, pitch, tick_cm):
@@ -545,7 +566,7 @@ def _overlay_tracks(tracks, ax_for):
     return n
 
 
-def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
+def _draw_truth_table(fig, box, parts, run_event=None, vertex=None, gen_name=None):
     """Render a right-side truth panel inside `box` = (x0, x1, y0, y1) in figure
     fractions: a small header (run/event, interaction vertex) then one row per
     generator particle giving its name and kinetic energy T = E - m in MeV.
@@ -560,6 +581,10 @@ def _draw_truth_table(fig, box, parts, run_event=None, vertex=None):
     # (left, right) pairs: left = name (mathtext) / header label, right = value.
     # Header lines keep right empty so only the particle rows carry a number.
     head = []
+    if gen_name:
+        # which generator group the truth came from ('generator', or 'marley' for
+        # the supernova signal in prodmarley SNB files)
+        head.append(("generator: {}".format(gen_name), ""))
     if run_event:
         # DUNE doesn't really use subrun, so only run + event are shown (any
         # parsed subrun is kept in the dict but not displayed).
@@ -791,7 +816,8 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
                apas=None, suptitle=None, caption=None, peak_cm=None,
                logscale=False, truth_vertices=None, apa_labels=True,
                truth_parts=None, run_event=None, geom_kind="fd", tracks=None,
-               peak_win_cm=5.0, combine_y=True):
+               peak_win_cm=5.0, combine_y=True, gen_name=None,
+               vertex_marker="circle"):
     """Collection-plane real-space event display: spatial z (beam) on x, drift
     (time * TIME_TICK_CM) on y, with every APA tiled at its true z position.
 
@@ -1080,7 +1106,7 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
         ax = row_ax.get(yrow)
         if ax is None:
             continue                     # vertex's y-row not among the shown rows
-        ax.plot(vz, vx, marker="+", color="white", ms=1.75, mew=0.5, zorder=10)
+        _draw_vertex_marker(ax, vz, vx, vertex_marker)
 
     # Reco tracks as white polylines OVER the hits (drawn last => overlay). This
     # view is (beam z, drift x), so plot (pos_z, pos_x); route each track to the
@@ -1127,7 +1153,7 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
         vtx = tuple(float(v) for v in truth_parts[0]["pos"])
         tbl_left = cbx + 0.012 + 0.045       # bar width + its vertical label
         _draw_truth_table(fig, (tbl_left, 0.995, y0, y1), truth_parts,
-                          run_event=run_event, vertex=vtx)
+                          run_event=run_event, vertex=vtx, gen_name=gen_name)
 
     suptitle = (suptitle or "collection-plane real-space event") \
         + _pixel_tag(pixelsize, reduce)
@@ -1188,10 +1214,12 @@ def _render_event(ev, args, out_path, pdf=None):
         # MC truth table/caption/vertex: only when the event has a generator
         # group (load_truth returns [] for raw data, older dumps, or a .npy with
         # no truth) -- then no table, no caption, no vertex marker (silent skip).
-        caption, tverts, tparts = None, None, None
+        caption, tverts, tparts, gen_name = None, None, None, None
         if _HAVE_TRUTH:
             allparts = truthmod.load_truth(ev)              # all gen particles ([] if none)
             if allparts:
+                gen_name = ev.generator_name                # 'generator' or 'marley' (SNB)
+                print("truth from generator group: {}".format(gen_name))
                 # Default: show the initial state (beam nu + target) and the
                 # final state Geant4 actually tracks out of the nucleus. The
                 # intermediate particles (resonances that decayed and FSI-
@@ -1237,7 +1265,8 @@ def _render_event(ev, args, out_path, pdf=None):
                 peak_win_cm=args.peak_window,
                 logscale=args.log, caption=caption, truth_vertices=tverts,
                 apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
-                tracks=trk_segs, combine_y=args.combineY,
+                tracks=trk_segs, combine_y=args.combineY, gen_name=gen_name,
+                vertex_marker=args.vertex_marker,
                 suptitle="collection-plane view")
             print("drew tiled real-space event ({} grid{})".format(
                 args.grid, ", y-rows summed" if args.combineY else ""))
@@ -1372,6 +1401,12 @@ def main():
                         'omitted, the parallel truthX.h5 next to the eventX.npy '
                         'is used when present; if there is no truth file, none '
                         'of this is drawn')
+    p.add_argument('--vertex-marker', dest='vertex_marker',
+                   choices=['plus', 'circle', 'none'], default='circle',
+                   help="with --tiled, how to mark the truth vertex: 'circle' (a "
+                        "faint open ring ~20 px across, centre clear so a small/low-"
+                        "energy start under it stays visible; default), 'plus' (a "
+                        "small semi-transparent +), or 'none'")
     p.add_argument('--show_int', action='store_true',
                    help='with --tiled + a truth file, also list the intermediate '
                         'particles (resonances/partons that decayed and FSI-'

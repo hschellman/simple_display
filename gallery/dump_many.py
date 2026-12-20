@@ -68,7 +68,7 @@ if __name__ == '__main__':
         "K42From42ArGenInCPA",
         "K42From42ArGenInLAr",
         "Kr85GenInLAr",
-        "marley"
+        "marley",
         "Rn220ChainFromPb212GenInCPA",
         "Rn220ChainPb212GenInLAr",
         "Rn222ChainBi214GenInCPA",

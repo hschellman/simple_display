@@ -79,7 +79,7 @@ WIRE_PLANE_SPACING_CM = 0.48      # spacing between wire planes (TDR 4.8 mm)
 APA_PHYS_LENGTH_CM = 231.6        # physical width along z, incl. frame (TDR 2.316 m)
 APA_PHYS_HEIGHT_CM = 634.0        # physical height along y, incl. frame (TDR 6.34 m)
 #APA_GAP_Z_CM = 2.9                # horizontal gap between APAs along z (TDR 0.029 m)
-APA_GAP_Z_CM = 0          # plots show offset and look more reasonable with this.
+APA_GAP_Z_CM = 1. # HMS 12-20-2026 based on visual matching at high z         # plots show offset and look more reasonable with this.
 
 APA_GAP_Y_CM = 3.4                # vertical gap between stacked APAs along y (TDR 0.034 m)
 OFFSET_BETWEEN_APA_CM = APA_GAP_Z_CM   # deprecated alias -> APA_GAP_Z_CM
