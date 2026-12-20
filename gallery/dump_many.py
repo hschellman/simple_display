@@ -183,34 +183,38 @@ if __name__ == '__main__':
             tag_group.create_dataset('info', data=info)
 
                 # first MC
-            try:   
-                for tag in mc_tags:  
-                    print ("trying tag",tag)      
-                    tag_group = f.create_group(header+tag)
+            #try:   
+            for tag in mc_tags:  
+                #print ("trying tag",tag)      
+                tag_group = f.create_group(header+tag)
+                try:
                     mctruths = get_mctruth(InputTag(tag))
-                    mct = mctruths.product()[0]
-                    tag_group.create_dataset('origins', data=[mct.Origin()])
-                    tag_group.create_dataset('nparts', data=[mct.NParticles()])
-                    pdgs = []
-                    positions = []
-                    momenta = []
-                    processes = []
-                    trackids = []
-                    # info = [run, subrun, event, time]
-                    for i in range(mct.NParticles()):
-                        part = mct.GetParticle(i)
-                        pdgs.append(part.PdgCode())
-                        positions.append([part.Position(0).X(), part.Position(0).Y(), part.Position(0).Z(), part.T()])
-                        momenta.append([part.Px(), part.Py(), part.Pz(), part.E()])
-                        processes.append(part.Process())
-                        trackids.append(part.TrackId())
-                    tag_group.create_dataset('PDGs', data=pdgs)
-                    tag_group.create_dataset('positions', data=positions)
-                    tag_group.create_dataset('momenta', data=momenta)
-                    tag_group.create_dataset('processes', data=processes)
-                    tag_group.create_dataset('trackids', data=trackids)
-            except cppyy.gbl.std.exception:
-                print ("no mctruth found") 
+                except cppyy.gbl.std.exception:
+                    print (f"no mctruth found for tag {tag}") 
+                    continue
+                mct = mctruths.product()[0]
+                tag_group.create_dataset('origins', data=[mct.Origin()])
+                tag_group.create_dataset('nparts', data=[mct.NParticles()])
+                pdgs = []
+                positions = []
+                momenta = []
+                processes = []
+                trackids = []
+                # info = [run, subrun, event, time]
+                for i in range(mct.NParticles()):
+                    part = mct.GetParticle(i)
+                    pdgs.append(part.PdgCode())
+                    positions.append([part.Position(0).X(), part.Position(0).Y(), part.Position(0).Z(), part.T()])
+                    momenta.append([part.Px(), part.Py(), part.Pz(), part.E()])
+                    processes.append(part.Process())
+                    trackids.append(part.TrackId())
+                tag_group.create_dataset('PDGs', data=pdgs)
+                tag_group.create_dataset('positions', data=positions)
+                tag_group.create_dataset('momenta', data=momenta)
+                tag_group.create_dataset('processes', data=processes)
+                tag_group.create_dataset('trackids', data=trackids)
+            #except cppyy.gbl.std.exception:
+            #    print ("no mctruth found") 
                 
             try:    
                 if not DEBUG:   
