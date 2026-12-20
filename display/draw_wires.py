@@ -8,6 +8,7 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:22 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:42 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 23:41 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 00:36 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -461,24 +462,44 @@ def draw_apa_panels(data, apas=None, views=("U", "V", "X"),
                 else:
                     ax.set_xlabel("Wire in plane")
 
-    # reserve margins as absolute inches so labels/title fit at any width, and
-    # add one shared colorbar for the whole grid
-    left = 0.9 / fig_w
-    right = 1.0 - 0.85 / fig_w
-    fig.subplots_adjust(left=left, right=right, top=0.93, bottom=0.07,
-                        wspace=0.1, hspace=0.25)
-    cax = fig.add_axes([right + 0.02, 0.12, 0.012 * 6.0 / fig_w, 0.76])
-    cb = fig.colorbar(im, cax=cax)
-    cb.set_label("Charge/tick/channel (ke)")
-
+    # Assemble the figure title first so the top margin can be sized to its line
+    # count (base line + optional run/event line).
     suptitle = (suptitle or "") + _pixel_tag(pixelsize, reduce)
     re_label = _run_event_label(run_event)
     if re_label:
         # second title line so the run/event rides along with the panels grid
         suptitle = (suptitle.rstrip() + "\n" + re_label) if suptitle.strip() \
             else re_label
+    n_sup = (suptitle.count("\n") + 1) if suptitle.strip() else 0
+
+    # Reserve the TOP margin in absolute inches (not a fixed fraction): the column
+    # titles ("U view"...) sit just above the axes and the suptitle sits above
+    # those, so a fixed fraction shrinks to nothing for short (few-APA) figures and
+    # the run/event line lands on top of the "V view" label. Figure height is
+    # 2.4 in per APA row (see figsize above).
+    fig_h = 2.4 * nrow
+    col_title_in = 0.34               # headroom above the axes for the "<view> view" titles
+    gap_in = 0.14                     # gap between those titles and the suptitle
+    sup_in = 0.24 * n_sup             # suptitle text (~0.24 in per line)
+    top_in = col_title_in + gap_in + sup_in + 0.12   # + small pad at the very top
+    top = 1.0 - top_in / fig_h
+
+    # reserve side margins as absolute inches so labels/title fit at any width, and
+    # add one shared colorbar spanning the plot band for the whole grid
+    left = 0.9 / fig_w
+    right = 1.0 - 0.85 / fig_w
+    fig.subplots_adjust(left=left, right=right, top=top, bottom=0.07,
+                        wspace=0.1, hspace=0.25)
+    cax = fig.add_axes([right + 0.02, 0.10, 0.012 * 6.0 / fig_w, max(0.1, top - 0.10)])
+    cb = fig.colorbar(im, cax=cax)
+    cb.set_label("Charge/tick/channel (ke)")
+
     if suptitle.strip():
-        fig.suptitle(suptitle)
+        # Anchor the title a fixed inch-distance above the axes band with
+        # va="bottom" so extra lines grow UPWARD into the pad and never drop onto
+        # the column titles, whatever the row count.
+        y_sup = top + (col_title_in + gap_in) / fig_h
+        fig.suptitle(suptitle, y=y_sup, va="bottom")
     return fig, axes
 
 
