@@ -4,17 +4,39 @@ event display scripts derived from Jake Calcutt's gallery-based event dump schem
 
 Main authors: Heidi Schellman with AI assist
 
-The main goal of this project is to make event displays with minimal dependencies.  It knows about the 1x2x2 and 1x2x6 geometries for the far detector. 
+The main goal of this project is to make event displays with minimal dependencies.  It knows about the 1x2x6 geometry for the far detector and the PD-HD geometry.  
 
-Strategy is:  
+The strategy is, translate `artroot` into `hdf5` and then draw the events in the resulting `.h5` files as either `png` or `pdf` event displays. 
 
-0) (optional) use the fcls in the  `/generate` folder to generate simple files using art.
+0) (optional) use the fcls in the  `/generate` folder to generate simple files using larsoft.
 
-Otherwise you can pass file paths you find from rucio into the `dump_evt.sh` script in the gallery directory. 
+Alternatively, you can source `/examples/files.sh` to get environmentals for some pre-existing file locations or choose your own file. 
 
-1) use the `dump_evt.sh` script in `/gallery` to extract information in numpy and h5 format. Currently event by event.  
+1) use the `dump_mcfile.sh` and `dump_datafile.sh` scripts in `/gallery` to read an artroot input fule and extract information in hdf5 format. 
+
+Those scripts call the `dump_many.py` script.  That script accepts configuration variables `fardet-hd-mc` and `pd-hd-data` which choose appropriate versions of data products and also get the correct metacat namespaces for those sample.  Individual parameters can also be set manually. 
+
+The output of these scripts is an hdf5 digest of the contents of the input artroot file
 
 2) use that information to produce displays offline using the scripts in the `/display` directory.
+
+### An example script for drawing the collection plane vs z is:
+
+`drawmany.sh` which is a simple driver for `draw_views.py`
+
+~~~
+./drawmany.sh $HDF5FILE <num events> [--onepdf] [--peak 400]
+~~~
+
+`--onepdf` creates a single pdf file, if not there, you get individual png of each event.
+
+`--peak <N>` zooms in on a window of NxN cm wide around the highest energy area. It shifts the window over if the edge falls off the detector. If `--peak` is not set, the full collection plane is shown.
+
+### 3-views
+
+~~~
+python drawviews
+~~~
 
 
 
