@@ -13,3 +13,7 @@ export ANTINUTAULOC=root://fndcadoor.fnal.gov:1094/pnfs/fnal.gov/usr/dune/persis
 export NUELOC=root://fndcadoor.fnal.gov:1094/pnfs/fnal.gov/usr/dune/persistent/staging/fardet-hd/b5/e4/nue_dune10kt_1x2x6_1063_370_20230823T131333Z_gen_g4_detsim_hitreco_20260713T214517Z_reco2.root
 export NUMULOC=root://fndcadoor.fnal.gov:1094/pnfs/fnal.gov/usr/dune/persistent/staging/fardet-hd/14/e0/nu_dune10kt_1x2x6_1062_200_20230823T120509Z_gen_g4_detsim_hitreco_20260713T131042Z_reco2.root
 export NUTAULOC=root://fndcadoor.fnal.gov:1094/pnfs/fnal.gov/usr/dune/persistent/staging/fardet-hd/af/17/nutau_dune10kt_1x2x6_1064_392_20230823T141620Z_gen_g4_detsim_hitreco_20260714T061351Z_reco2.root
+
+export SNBCENTRALBKGLOC=root://fndcadoor.fnal.gov:1094/pnfs/fnal.gov/usr/dune/persistent/staging/fardet-hd/7b/22/prodbackground_radiological_decay0_dune10kt_1x2x6_centralAPA_20241025T170855Z_gen_000460_supernova_g4_detsim_reco_20250810T062601Z_reco2.root
+export SNBCCLOC=root://fndcadoor.fnal.gov:1094/pnfs/fnal.gov/usr/dune/persistent/staging/fardet-hd/b7/a7/prodmarley_nue_cc_flat_radiological_decay0_dune10kt_1x2x6_centralAPA_20241023T193457Z_gen_000007_supernova_g4_detsim_reco_20250724T074134Z_reco2.root
+export SNBESLOC=root://fndcadoor.fnal.gov:1094/pnfs/fnal.gov/usr/dune/persistent/staging/fardet-hd/e8/fc/prodmarley_nue_es_flat_radiological_decay0_dune10kt_1x2x6_centralAPA_20241024T091335Z_gen_000006_supernova_g4_detsim_reco_20250724T205746Z_reco2.root

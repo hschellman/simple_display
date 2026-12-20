@@ -39,7 +39,7 @@ if __name__ == '__main__':
     parser.add_argument('-i', type=str, required=True)
     parser.add_argument('-e', type=int, default=0)
     parser.add_argument('-o', type=str, default='dump_reco.h5')
-    parser.add_argument('--mc_tag', type=str, default='generator')
+    #parser.add_argument('--mc_tag', type=str, default='generator')
     parser.add_argument('--wire_tag', type=str, default='wclsdatahd:gauss')
     parser.add_argument('--track_tag', type=str, default='pandoraTrack')
     parser.add_argument('--shower_tag', type=str, default='pandoraShower')
@@ -48,14 +48,55 @@ if __name__ == '__main__':
     parser.add_argument('--namespace', type=str, default='fardet-hd', help='namespace for metadata')
 
     args = parser.parse_args()
+    mc_tags = []
     if args.config == "fardet-hd-mc":
-        args.mc_tag = 'generator'
+        mc_tags = ['generator']
+        args.wire_tag = 'tpcrawdecoder:gauss'
+        args.namespace = 'fardet-hd'
+
+    if args.config == "fardet-hd-snb":
+        mc_tags = [
+        "Ar39GenInLAr",
+        "Ar42GenInLAr",
+        "CavernNGammasAtLAr1x2x6lowBgAPA",
+        "CavernwallGammasAtLAr1x2x6lowBgAPA",
+        "CavernwallNeutronsAtLAr1x2x6lowBgAPA",
+        "Co60GenInAPA",
+        "CryostatNGammasAtLAr1x2x6lowBgAPA",
+        "foamGammasAtLAr1x2x6lowBgAPA",
+        "K40GenInCPA",
+        "K42From42ArGenInCPA",
+        "K42From42ArGenInLAr",
+        "Kr85GenInLAr",
+        "marley"
+        "Rn220ChainFromPb212GenInCPA",
+        "Rn220ChainPb212GenInLAr",
+        "Rn222ChainBi214GenInCPA",
+        "Rn222ChainBi214GenInLAr",
+        "Rn222ChainFromBi210GenInCPA",
+        "Rn222ChainGenInPDS",
+        "Rn222ChainPb210GenInCPA",
+        "Rn222ChainPb210GenInLAr",
+        "Rn222ChainPb214GenInCPA",
+        "Rn222ChainPb214GenInLAr",
+        "Rn222ChainPo218GenInCPA",
+        "Rn222ChainPo218GenInLAr",
+        "Rn222ChainRn222GenInLAr",
+        "Th232ChainGenInAPA",
+        "Th232ChainGenInCPA",
+        "U238ChainGenInAPA",
+        "U238ChainGenInCPA",
+        "U238Th232K40GenInLArAPAboards1x2x6"
+        ]
+    
         args.wire_tag = 'tpcrawdecoder:gauss'
         args.namespace = 'fardet-hd'
 
     if args.config == 'pd-hd-data':
+        mc_tags=[]
         args.wire_tag = 'wclsdatahd:gauss'
         args.namespace = 'hd-protodune-det-reco'
+
 
     handle_header()
     provide_list(trackv, showerv)
@@ -143,7 +184,8 @@ if __name__ == '__main__':
 
                 # first MC
             try:   
-                for tag in [args.mc_tag]:        
+                for tag in mc_tags:  
+                    print ("trying tag",tag)      
                     tag_group = f.create_group(header+tag)
                     mctruths = get_mctruth(InputTag(tag))
                     mct = mctruths.product()[0]
