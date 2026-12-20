@@ -4,6 +4,7 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 18:00 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:30 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 23:53 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 16:02 UTC
 # Draw many events from a multi-event .h5 in ONE draw_wires.py run (it loops
 # --first..--last itself). Default: one png per event in png/. With --onepdf:
 # all events in ONE multi-page pdf (one event per page) in pdf/.
@@ -31,7 +32,17 @@ rest=()
 for a in "${@:3}"; do
   case "$a" in
     --onepdf) onepdf=1 ;;
+    # single-dash -onepdf would be swallowed by draw_wires.py's -o short option
+    # (parsed as "-o nepdf"), mangling the output name into ./nepdf_*.png AND
+    # dropping the PDF. Catch the typo and read it as --onepdf.
+    -onepdf)  echo "note: reading -onepdf as --onepdf (one dash => draw_wires -o)" >&2
+              onepdf=1 ;;
     --allpdf) echo "error: there is no --allpdf flag; use --onepdf" >&2; exit 2 ;;
+    # this script sets the output path (png/ or pdf/) itself; a pass-through -o/--out
+    # would override it and scatter files in the current dir, so reject it.
+    -o|--out|-o?*|--out=*)
+              echo "error: do not pass '$a'; $(basename "$0") sets the output path (use --onepdf for a PDF)" >&2
+              exit 2 ;;
     *)        rest+=("$a") ;;
   esac
 done

@@ -14,14 +14,25 @@ export ATMOSFILE=$ATMOS/atmnu_max_weighted_randompolicy_dune10kt_1x2x6_74574126_
 
 export PDHDDATAFILE=$PDHD/np04hd_raw_run028006_0099_dataflow5_datawriter_0_20240712T201554_20261120T231703_offline_30.h5
 
-./drawmany.sh $NUMUFILE 100 --onepdf --peak 400 > numu.log &
-./drawmany.sh $NUEFILE 100 --onepdf --peak 400 > nue.log &
-./drawmany.sh $NUTAUFILE 100 --onepdf --peak 400 > nutau.log &
+# ./drawmany.sh $NUMUFILE 100 --onepdf --peak 400 > numu.log &
+# ./drawmany.sh $NUEFILE 100 --onepdf --peak 400 > nue.log &
+# ./drawmany.sh $NUTAUFILE 100 --onepdf --peak 400 > nutau.log &
 
-./drawmany.sh $ANTINUMUFILE 100 --onepdf --peak 400 > antinumu.log &
-./drawmany.sh $ANTINUEFILE 100 --onepdf --peak 400 > antinue.log &
-./drawmany.sh $ANTINUTAUFILE 100 --onepdf --peak 400 > antinutau.log &
+# ./drawmany.sh $ANTINUMUFILE 100 --onepdf --peak 400 > antinumu.log &
+# ./drawmany.sh $ANTINUEFILE 100 --onepdf --peak 400 > antinue.log &
+# ./drawmany.sh $ANTINUTAUFILE 100 --onepdf --peak 400 > antinutau.log &
 
-./drawmany.sh $ATMOSFILE 100 --onepdf --peak 500 > atmos.log &
+# ./drawmany.sh $ATMOSFILE 100 --onepdf --peak 500 > atmos.log &
 
-./drawmany.sh $PDHDDATAFILE 30 -onepdf --geom=pdhd > pdhd.log &
+# ./drawmany.sh $PDHDDATAFILE 30 --onepdf --geom=pdhd > pdhd.log &
+
+
+./drawmany.sh $NUMUFILE 100 --onepdf  > numu.log &
+./drawmany.sh $NUEFILE 100 --onepdf   > nue.log &
+./drawmany.sh $NUTAUFILE 100 --onepdf   > nutau.log &
+
+./drawmany.sh $ANTINUMUFILE 100 --onepdf   > antinumu.log &
+./drawmany.sh $ANTINUEFILE 100 --onepdf  > antinue.log &
+./drawmany.sh $ANTINUTAUFILE 100 --onepdf   > antinutau.log &
+
+./drawmany.sh $ATMOSFILE 100 --onepdf   > atmos.log &

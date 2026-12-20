@@ -3,6 +3,7 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 17:31 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 00:24 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 00:40 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 16:02 UTC
 # Draw many events' U/V/X per-APA panel views from a multi-event .h5 in ONE
 # draw_wires.py run (it loops --first..--last itself). Same logic as drawmany.sh,
 # but with --panels --views=U,V,X instead of --tiled. Default: one png per event
@@ -32,8 +33,17 @@ rest=()
 for a in "${@:3}"; do
   case "$a" in
     --onepdf)        onepdf=1 ;;
+    # single-dash -onepdf is swallowed by draw_wires.py's -o short option (parsed
+    # as "-o nepdf"), mangling the output name and dropping the PDF; read it right.
+    -onepdf)         echo "note: reading -onepdf as --onepdf (one dash => draw_wires -o)" >&2
+                     onepdf=1 ;;
     --allpdf)        echo "error: there is no --allpdf flag; use --onepdf" >&2; exit 2 ;;
     --views|--views=*|--view|--view=*) have_views=1; rest+=("$a") ;;
+    # this script owns the output path (png/ or pdf/); reject a pass-through -o/--out
+    # that would override it and scatter files in the current directory.
+    -o|--out|-o?*|--out=*)
+                     echo "error: do not pass '$a'; $(basename "$0") sets the output path (use --onepdf for a PDF)" >&2
+                     exit 2 ;;
     *)               rest+=("$a") ;;
   esac
 done

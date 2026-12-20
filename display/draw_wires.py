@@ -9,6 +9,7 @@
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 21:42 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-19 at 23:41 UTC
 # modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 00:36 UTC
+# modified using Claude Code with claude-opus-4-8 by H. Schellman on 2026-12-20 at 15:56 UTC
 """
 Draw a dumped wire-signal array (channels x ticks) as a 2D image.
 
@@ -790,7 +791,7 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
                apas=None, suptitle=None, caption=None, peak_cm=None,
                logscale=False, truth_vertices=None, apa_labels=True,
                truth_parts=None, run_event=None, geom_kind="fd", tracks=None,
-               peak_win_cm=5.0):
+               peak_win_cm=5.0, combine_y=True):
     """Collection-plane real-space event display: spatial z (beam) on x, drift
     (time * TIME_TICK_CM) on y, with every APA tiled at its true z position.
 
@@ -824,6 +825,11 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
               tiling) or 'pdhd' (ProtoDUNE-HD / NP04: two anode walls facing a
               central cathode). PDHD is handled by _draw_tiled_pdhd below, which
               shares this function's rebinning / colour / peak / crop machinery.
+    combine_y : for a >1 y-row grid (1x2xN), sum the two y-row APA panes pixel-wise
+              (channel level, before drawing) into one strip -- a 1xN view. The
+              panes overlap in this (z, drift x) projection and an event almost
+              always lands in a single y-row, so the sum is lossless and drops the
+              y ambiguity. Default True; False keeps the y-rows as separate strips.
     Returns (fig, axes).
     """
     if not _HAVE_GEOM:
@@ -847,6 +853,36 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     half = geom.APA_ACTIVE_LENGTH_CM / 2.0
 
     n_apa = nchan // CHANS_PER_APA
+
+    # combine_y: the detector's two y-row APA panes overlap in this (beam z, drift
+    # x) projection -- same z-columns, same drift faces, just stacked in y. An
+    # event almost always lands in a single y-row, so SUM the two panes pixel-wise
+    # at the CHANNEL level (before any rebinning/drawing) into the y-row-0 slot of
+    # each z-column and blank the partner. That collapses the 1x2xN detector into a
+    # single 1xN strip, dropping the y ambiguity. Only meaningful for >1 y-row.
+    combine = combine_y and n_yrow > 1
+    keep_of = {}           # every APA in a z-column -> that column's kept (summed) APA
+    apa_pair = {}          # kept APA -> list of APAs summed into it (for labels)
+    if combine:
+        data = np.array(data)                      # own writable copy (memmap/h5 -> array)
+        rowcol = {geom.apa_rowcol(ap): ap for ap in range(n_apa)}
+        for zc in range(n_zcol):
+            aps = [rowcol[(zc, yr)] for yr in range(n_yrow) if (zc, yr) in rowcol]
+            if not aps:
+                continue
+            keep = aps[0]                          # y-row-0 slot carries the sum
+            kb = keep * CHANS_PER_APA
+            acc = np.zeros((CHANS_PER_APA, nticks), dtype=float)
+            for ap in aps:
+                b = ap * CHANS_PER_APA
+                acc += np.asarray(data[b:b + CHANS_PER_APA], dtype=float)
+            data[kb:kb + CHANS_PER_APA] = acc
+            for ap in aps[1:]:                     # blank the partner pane(s): not drawn
+                b = ap * CHANS_PER_APA
+                data[b:b + CHANS_PER_APA] = 0
+            for ap in aps:
+                keep_of[ap] = keep
+            apa_pair[keep] = aps
 
     def coll_active(ap):
         """True if APA ap has any nonzero collection (X) channel."""
@@ -873,6 +909,14 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     else:
         rows = list(range(n_yrow - 1, -1, -1))   # +y on top
         apas = list(range(n_apa))
+
+    # combine_y: the partner panes are now zero, so collapse to the single summed
+    # strip (y-row 0). Map every selected APA to its z-column's kept APA (so an
+    # explicit --apas list, which may name a partner pane, still resolves to the
+    # summed one) and force a single row even under --all-apas.
+    if combine:
+        apas = sorted({keep_of.get(ap, ap) for ap in apas})
+        rows = [0]
 
     # face A = -x drift (det_chan 1600..2079), face B = +x drift (2080..2559)
     faces = [("A", 1600, 2080, -1), ("B", 2080, 2560, +1)]
@@ -940,6 +984,10 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
                                figsize=(fig_w, 4.0 * nrow))
     axrows = axrows[:, 0]
     row_ax = {yr: axrows[i] for i, yr in enumerate(rows)}  # rows desc -> +y top
+    if combine:
+        # one strip holds the sum of both panes: route EVERY y-row (truth vertices,
+        # tracks) to it, whichever y the real hit was in.
+        row_ax = {yr: axrows[0] for yr in range(n_yrow)}
 
     im = None
     for ap in apas:
@@ -975,7 +1023,10 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
         # APA (detector) number at the top of its z-slab, so numbering is
         # verifiable (x = z in data cm, y = axes fraction via get_xaxis_transform)
         if apa_labels:
-            ax.text(z_centers[zcol], 0.98, "APA {}".format(ap),
+            # combined: label the strip with both summed APA numbers (e.g. "APA 0+1")
+            lbl = ("APA " + "+".join(str(a) for a in apa_pair[ap])) if combine \
+                else "APA {}".format(ap)
+            ax.text(z_centers[zcol], 0.98, lbl,
                     transform=ax.get_xaxis_transform(), ha="center", va="top",
                     fontsize=8, color="0.85",
                     bbox=dict(boxstyle="round,pad=0.15", fc="0.15", ec="none",
@@ -1002,9 +1053,16 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
         # stretched horizontally to fill the frame.
         xlim, ylim = gp["z"], gp["x"]
         equal = True
-    for yrow, ax in row_ax.items():
-        ax.set_ylabel("y-row {} ({:+.0f} cm)\ndrift x (cm)".format(
-            yrow, y_centers[yrow]))
+    # iterate the actual Axes (rows[i] <-> axrows[i]); in combine mode row_ax maps
+    # several y-rows onto the one strip, so going by axrows avoids double-drawing.
+    for i, ax in enumerate(axrows):
+        if combine:
+            ax.set_ylabel("y range [{:.0f}, {:.0f}] cm\ndrift x (cm)".format(
+                gp["y"][0], gp["y"][1]))
+        else:
+            yrow = rows[i]
+            ax.set_ylabel("y-row {} ({:+.0f} cm)\ndrift x (cm)".format(
+                yrow, y_centers[yrow]))
         ax.set_xlim(xlim)
         ax.set_ylim(ylim)
         # cathodes: drift-cell edges at +-X_CATHODE_CM (where x_range is set)
@@ -1077,6 +1135,18 @@ def draw_tiled(data, grid="1x2x6", t0=0, t1=None, vmin=-2.5, vmax=10.0,
     if show_caption:
         fig.text(0.5, 0.06, caption, ha="center", va="bottom", fontsize=11)
     return fig, axrows
+
+
+def _str2bool(s):
+    """argparse type: true/false (and yes/no, on/off, 1/0), case-insensitive."""
+    if isinstance(s, bool):
+        return s
+    v = str(s).strip().lower()
+    if v in ("true", "t", "yes", "y", "1", "on"):
+        return True
+    if v in ("false", "f", "no", "n", "0", "off"):
+        return False
+    raise argparse.ArgumentTypeError("expected true/false, got {!r}".format(s))
 
 
 def _float_or_auto(s):
@@ -1167,8 +1237,10 @@ def _render_event(ev, args, out_path, pdf=None):
                 peak_win_cm=args.peak_window,
                 logscale=args.log, caption=caption, truth_vertices=tverts,
                 apa_labels=args.apa_labels, truth_parts=tparts, run_event=rinfo,
-                tracks=trk_segs, suptitle="collection-plane view")
-            print("drew tiled real-space event ({} grid)".format(args.grid))
+                tracks=trk_segs, combine_y=args.combineY,
+                suptitle="collection-plane view")
+            print("drew tiled real-space event ({} grid{})".format(
+                args.grid, ", y-rows summed" if args.combineY else ""))
     elif args.panels:
         apas = None
         if args.apas:
@@ -1316,6 +1388,13 @@ def main():
     p.add_argument('--no-apa-labels', dest='apa_labels', action='store_false',
                    help='with --tiled, hide the "APA N" number labels '
                         '(shown by default)')
+    p.add_argument('--combineY', dest='combineY', nargs='?', const=True,
+                   default=True, type=_str2bool, metavar='BOOL',
+                   help='with --tiled on a two-y-row detector (1x2xN), SUM the two '
+                        'y-row APA panes pixel-wise into one strip -- a 1xN view '
+                        '(the panes overlap in the beam-z/drift-x projection and an '
+                        'event almost always lands in just one). Default True; pass '
+                        '--combineY=False to keep the two y-rows as separate strips')
     p.add_argument('--tracks', choices=['on', 'off'], default='on',
                    help='with --tiled, overlay reco tracks (reco/tracks) as '
                         'white lines through each track\'s points, drawn over '
