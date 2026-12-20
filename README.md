@@ -32,12 +32,15 @@ The output of these scripts is an hdf5 digest of the contents of the input artro
 
 `--peak <N>` zooms in on a window of NxN cm wide around the highest energy area. It shifts the window over if the edge falls off the detector. If `--peak` is not set, the full collection plane is shown.
 
-### 3-views
+### 3-view display
+
+The main display is limited to the x-z view but one can visualize other views APA by APA.
 
 ~~~
-python drawviews
+./draw_views.sh $AFILE <num> --onepdf [--vmax=50] [--views=X,U] [--APAS=1,3]
 ~~~
 
+this illustrates some options such as lowering `vmax` to fit the energy scale for protodune-hd data and overriding the default view list which is `U,V,X` and selecting only 2 APAs, where the default is all. 
 
 
 
