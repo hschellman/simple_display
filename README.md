@@ -20,11 +20,25 @@ The output of these scripts is an hdf5 digest of the contents of the input artro
 
 2) use that information to produce displays offline using the scripts in the `/display` directory.
 
+### example conversion from artroot to hdf5
+
+This script uses `gallery` to convert the file
+
+~~~
+source example/files.sh # shortcuts for file locations
+cd gallery
+./dump_datafile.sh $PDHDLOC 30
+~~~
+
+converts 30 events from $PDHDLOC into `.h5` file
+
+
 ### An example script for drawing the collection plane vs z is:
 
 `drawmany.sh` which is a simple driver for `draw_views.py`
 
 ~~~
+cd display
 ./drawmany.sh $HDF5FILE <num events> [--onepdf] [--peak 400]
 ~~~
 
@@ -37,6 +51,7 @@ The output of these scripts is an hdf5 digest of the contents of the input artro
 The main display is limited to the x-z view but one can visualize other views APA by APA.
 
 ~~~
+cd display
 ./draw_views.sh $AFILE <num> --onepdf [--vmax=50] [--views=X,U] [--APAS=1,3]
 ~~~
 
