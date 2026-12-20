@@ -1,4 +1,6 @@
 export LBL=/Volumes/DUNE_data/lbl
+export ATMOS=/Volumes/DUNE_data/atmos
+export PDHD=/Volumes/DUNE_data/pdhd
 
 export NUMUFILE=$LBL/nu_dune10kt_1x2x6_1062_200_20230823T120509Z_gen_g4_detsim_hitreco_20260713T131042Z_reco2_event_100.h5
 export NUEFILE=$LBL/nue_dune10kt_1x2x6_1063_370_20230823T131333Z_gen_g4_detsim_hitreco_20260713T214517Z_reco2_event_100.h5
@@ -8,7 +10,9 @@ export ANTINUMUFILE=$LBL/anu_dune10kt_1x2x6_1091_399_20230825T070032Z_gen_g4_det
 export ANTINUEFILE=$LBL/anue_dune10kt_1x2x6_1395_643_20230825T061753Z_gen_g4_detsim_hitreco_20260723T160952Z_reco2_event_100.h5
 export ANTINUTAUFILE=$LBL/anutau_dune10kt_1x2x6_1393_390_20230825T021628Z_gen_g4_detsim_hitreco_20260709T154920Z_reco2_event_100.h5
 
+export ATMOSFILE=$ATMOS/atmnu_max_weighted_randompolicy_dune10kt_1x2x6_74574126_693_20231208T025614Z_gen_g4_detsim_hitreco_20260611T202809Z_reco2_event_100.h5
 
+export PDHDDATAFILE=$PDHD/np04hd_raw_run028006_0099_dataflow5_datawriter_0_20240712T201554_20261120T231703_offline_30.h5
 
 ./drawmany.sh $NUMUFILE 100 --onepdf --peak 400 > numu.log &
 ./drawmany.sh $NUEFILE 100 --onepdf --peak 400 > nue.log &
@@ -17,3 +21,7 @@ export ANTINUTAUFILE=$LBL/anutau_dune10kt_1x2x6_1393_390_20230825T021628Z_gen_g4
 ./drawmany.sh $ANTINUMUFILE 100 --onepdf --peak 400 > antinumu.log &
 ./drawmany.sh $ANTINUEFILE 100 --onepdf --peak 400 > antinue.log &
 ./drawmany.sh $ANTINUTAUFILE 100 --onepdf --peak 400 > antinutau.log &
+
+./drawmany.sh $ATMOSFILE 100 --onepdf --peak 500 > atmos.log &
+
+./drawmany.sh $PDHDDATAFILE 30 -onepdf --geom=pdhd > pdhd.log &
