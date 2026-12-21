@@ -15,34 +15,45 @@ export ATMOSFILE=$ATMOS/atmnu_max_weighted_randompolicy_dune10kt_1x2x6_74574126_
 
 export PDHDDATAFILE=$PDHD/np04hd_raw_run028006_0099_dataflow5_datawriter_0_20240712T201554_20261120T231703_offline_30.h5
 
-export SNBECFILE=$SNB/prodmarley_nue_es_flat_radiological_decay0_dune10kt_1x2x6_centralAPA_20241024T091335Z_gen_000006_supernova_g4_detsim_reco_20250724T205746Z_reco2_10.h5 
-export SNBCCFILE=$SNB/prodmarley_nue_cc_flat_radiological_decay0_dune10kt_1x2x6_centralAPA_20241023T193457Z_gen_000007_supernova_g4_detsim_reco_20250724T074134Z_reco2_10.h5 
-export SNBCENTRALFILE=$SNB/prodbackground_radiological_decay0_dune10kt_1x2x6_centralAPA_20241025T170855Z_gen_000460_supernova_g4_detsim_reco_20250810T062601Z_reco2_10.h5
-# ./drawmany.sh $NUMUFILE 100 --onepdf --peak 400 > numu.log &
-# ./drawmany.sh $NUEFILE 100 --onepdf --peak 400 > nue.log &
-# ./drawmany.sh $NUTAUFILE 100 --onepdf --peak 400 > nutau.log &
+export SNBECFILE=$SNB/prodmarley_nue_es_flat_radiological_decay0_dune10kt_1x2x6_centralAPA_20241024T091335Z_gen_000006_supernova_g4_detsim_reco_20250724T205746Z_reco2_100.h5 
+export SNBCCFILE=$SNB/prodmarley_nue_cc_flat_radiological_decay0_dune10kt_1x2x6_centralAPA_20241023T193457Z_gen_000007_supernova_g4_detsim_reco_20250724T074134Z_reco2_100.h5 
+export SNBCENTRALFILE=$SNB/prodbackground_radiological_decay0_dune10kt_1x2x6_centralAPA_20241025T170855Z_gen_000460_supernova_g4_detsim_reco_20250810T062601Z_reco2_100.h5
 
-# ./drawmany.sh $ANTINUMUFILE 100 --onepdf --peak 400 > antinumu.log &
-# ./drawmany.sh $ANTINUEFILE 100 --onepdf --peak 400 > antinue.log &
-# ./drawmany.sh $ANTINUTAUFILE 100 --onepdf --peak 400 > antinutau.log &
+./drawmany.sh $NUMUFILE 100 --onepdf --peak 500 > numu.log &
+./drawmany.sh $NUEFILE 100 --onepdf --peak 500 > nue.log &
+./drawmany.sh $NUTAUFILE 100 --onepdf --peak 500 > nutau.log &
 
-# ./drawmany.sh $ATMOSFILE 100 --onepdf --peak 500 > atmos.log &
+sleep 600
+./drawmany.sh $ANTINUMUFILE 100 --onepdf --peak 500 > antinumu.log &
+./drawmany.sh $ANTINUEFILE 100 --onepdf --peak 500 > antinue.log &
+./drawmany.sh $ANTINUTAUFILE 100 --onepdf --peak 500 > antinutau.log &
 
-# ./drawmany.sh $PDHDDATAFILE 30 --onepdf --geom=pdhd > pdhd.log &
+sleep 600
+./drawmany.sh $ATMOSFILE 100 --onepdf --peak 500 > atmos.log &
+./drawmany.sh $ATMOSFILE 100 --onepdf   > atmos.log &
+./drawmany.sh $PDHDDATAFILE 30 --onepdf --geom=pdhd > pdhd.log &
 
+sleep 600
 
-# ./drawmany.sh $NUMUFILE 100 --onepdf  > numu.log &
-# ./drawmany.sh $NUEFILE 100 --onepdf   > nue.log &
-# ./drawmany.sh $NUTAUFILE 100 --onepdf   > nutau.log &
+./drawmany.sh $NUMUFILE 100 --onepdf  > numu.log &
+./drawmany.sh $NUEFILE 100 --onepdf   > nue.log &
+./drawmany.sh $NUTAUFILE 100 --onepdf   > nutau.log &
 
-# ./drawmany.sh $ANTINUMUFILE 100 --onepdf   > antinumu.log &
-# ./drawmany.sh $ANTINUEFILE 100 --onepdf  > antinue.log &
-# ./drawmany.sh $ANTINUTAUFILE 100 --onepdf   > antinutau.log &
+sleep 600
 
-# ./drawmany.sh $ATMOSFILE 100 --onepdf   > atmos.log &
+./drawmany.sh $ANTINUMUFILE 100 --onepdf   > antinumu.log &
+./drawmany.sh $ANTINUEFILE 100 --onepdf  > antinue.log &
+./drawmany.sh $ANTINUTAUFILE 100 --onepdf   > antinutau.log &
 
-./drawmany.sh $ECFILE 10 --onepdf > ec.log &
-./drawmany.sh $CCFILE 10 --onepdf > cc.log &
-./drawmany.sh $CENTRALFILE 10 --onepdf > central.log &
+sleep 600
 
+./drawmany.sh $SNBECFILE 50 --onepdf --vmax 100 > ec.log &
+./drawmany.sh $SNBCCFILE 50 --onepdf --vmax 100 > cc.log &
+./drawmany.sh $SNBCENTRALFILE 50 --onepdf --vmax 100 > central.log &
+
+sleep 600
+
+./drawmany.sh $SNBECFILE 50 --onepdf --vmax 100 --peak 100 > ecpeak.log &
+./drawmany.sh $SNBCCFILE 50 --onepdf --vmax 100 --peak 100 > ecpeak.log &
+./drawmany.sh $SNBCENTRALFILE 50 --onepdf --vmax 100 --peak 100 > centralpeak.log &
 
