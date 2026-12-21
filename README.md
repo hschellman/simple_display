@@ -28,9 +28,10 @@ This script uses `gallery` to convert the file
 source example/files.sh # shortcuts for file locations
 cd gallery
 ./dump_datafile.sh $PDHDLOC 30
+./dump_mcfile.sh $NUMULOC 100
 ~~~
 
-converts 30 events from $PDHDLOC into `.h5` file
+converts 30 events from $PDHDLOC into `.h5` file, same for the 100 files in an MC file.
 
 
 ### An example script for drawing the collection plane vs z is:
@@ -57,7 +58,7 @@ cd display
 
 this illustrates some options such as lowering `vmax` to fit the energy scale for protodune-hd data and overriding the default view list which is `U,V,X` and selecting only 2 APAs, where the default is all. 
 
-
+### License information
 
 Copyright © 2026 FERMI NATIONAL ACCELERATOR LABORATORY
 
